@@ -44,3 +44,14 @@ class WorkspaceDetailView(generics.RetrieveAPIView):
         return Workspace.objects.filter(
             memberships__user=self.request.user
         )
+
+
+class WorkspaceUpdateView(generics.UpdateAPIView):
+
+    serializer_class = WorkspaceSerializer
+    permission_classes = [IsAuthenticated]
+
+    def get_queryset(self):
+        return Workspace.objects.filter(
+            memberships__user=self.request.user
+        )

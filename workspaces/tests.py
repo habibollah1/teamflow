@@ -215,3 +215,84 @@ class WorkspaceDetailAPITests(APITestCase):
         response = self.client.get(self.url)
 
         self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+
+
+class WorkspaceUpdateAPITests(APITestCase):
+
+    def setUp(self):
+        self.user = User.objects.create_user(
+            username='update_user',
+            password='TestPassword123!'
+        )
+
+        self.other_user = User.objects.create_user(
+            username='other_update_user',
+            password='TestPassword123!'
+        )
+
+        self.workspace = Workspace.objects.create(
+            name='Original Workspace',
+            description='Original description',
+            created_by=self.user,
+        )
+
+        WorkspaceMembership.objects.create(
+            workspace=self.workspace,
+            user=self.user,
+            role=WorkspaceMembership.Role.OWNER,
+        )
+
+        self.url = f'/api/workspaces/{self.workspace.id}/update/'
+
+    def test_member_can_update_workspace_with_put(self):
+        self.client.force_authenticate(user=self.user)
+
+        data = {
+            'name': 'Updated Workspace',
+            'description': 'Updated description',
+        }
+
+        response = self.client.put(self.url, data, format='json')
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+
+        self.workspace.refresh_from_db()
+
+        self.assertEqual(self.workspace.name, 'Updated Workspace')
+        self.assertEqual(self.workspace.description, 'Updated description')
+
+    def test_member_can_partially_update_workspace_with_patch(self):
+        self.client.force_authenticate(user=self.user)
+
+        data = {
+            'name': 'Patched Workspace',
+        }
+
+        response = self.client.patch(self.url, data, format='json')
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+
+        self.workspace.refresh_from_db()
+
+        self.assertEqual(self.workspace.name, 'Patched Workspace')
+        self.assertEqual(self.workspace.description, 'Original description')
+
+    def test_non_member_cannot_update_workspace(self):
+        self.client.force_authenticate(user=self.other_user)
+
+        data = {
+            'name': 'Unauthorized Update',
+        }
+
+        response = self.client.patch(self.url, data, format='json')
+
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_unauthenticated_user_cannot_update_workspace(self):
+        data = {
+            'name': 'Unauthorized Update',
+        }
+
+        response = self.client.patch(self.url, data, format='json')
+
+        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)

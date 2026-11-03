@@ -1,9 +1,14 @@
 from rest_framework import generics
 from rest_framework.permissions import IsAuthenticated
 from django.db import transaction
+from django.shortcuts import get_object_or_404
 
 from .models import Workspace, WorkspaceMembership
-from .serializers import WorkspaceSerializer, WorkspaceCreateSerializer
+from .serializers import (
+    WorkspaceMembershipSerializer,
+    WorkspaceSerializer, 
+    WorkspaceCreateSerializer
+    )
 
 
 class WorkspaceListView(generics.ListAPIView):
@@ -67,3 +72,19 @@ class WorkspaceDeleteView(generics.DestroyAPIView):
             memberships__user=self.request.user,
             memberships__role=WorkspaceMembership.Role.OWNER,
         )
+
+
+class WorkspaceMemberListView(generics.ListAPIView):
+
+    serializer_class = WorkspaceMembershipSerializer
+    permission_classes = [IsAuthenticated]
+
+    def get_queryset(self):
+        workspace = get_object_or_404(
+            Workspace.objects.filter(memberships__user=self.request.user),
+            pk=self.kwargs['pk'],
+        )
+
+        return WorkspaceMembership.objects.filter(
+            workspace=workspace
+        ).select_related('user')

@@ -379,3 +379,74 @@ class WorkspaceDeleteAPITests(APITestCase):
         self.assertTrue(
             Workspace.objects.filter(id=self.workspace.id).exists()
         )
+
+
+class WorkspaceMemberListAPITests(APITestCase):
+
+    def setUp(self):
+        self.owner = User.objects.create_user(
+            username='members_owner',
+            password='TestPassword123!'
+        )
+
+        self.member = User.objects.create_user(
+            username='members_member',
+            password='TestPassword123!'
+        )
+
+        self.outsider = User.objects.create_user(
+            username='members_outsider',
+            password='TestPassword123!'
+        )
+
+        self.workspace = Workspace.objects.create(
+            name='Members Workspace',
+            description='Testing member list',
+            created_by=self.owner,
+        )
+
+        WorkspaceMembership.objects.create(
+            workspace=self.workspace,
+            user=self.owner,
+            role=WorkspaceMembership.Role.OWNER,
+        )
+
+        WorkspaceMembership.objects.create(
+            workspace=self.workspace,
+            user=self.member,
+            role=WorkspaceMembership.Role.MEMBER,
+        )
+
+        self.url = f'/api/workspaces/{self.workspace.id}/members/'
+
+    def test_workspace_member_can_see_all_members(self):
+        self.client.force_authenticate(user=self.member)
+
+        response = self.client.get(self.url)
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(response.data), 2)
+
+    def test_response_contains_username_and_role(self):
+        self.client.force_authenticate(user=self.owner)
+
+        response = self.client.get(self.url)
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+
+        usernames = [item['username'] for item in response.data]
+
+        self.assertIn('members_owner', usernames)
+        self.assertIn('members_member', usernames)
+
+    def test_non_member_cannot_see_workspace_members(self):
+        self.client.force_authenticate(user=self.outsider)
+
+        response = self.client.get(self.url)
+
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_unauthenticated_user_cannot_see_workspace_members(self):
+        response = self.client.get(self.url)
+
+        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)

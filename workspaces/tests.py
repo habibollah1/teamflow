@@ -167,3 +167,51 @@ class WorkspaceCreateAPITests(APITestCase):
             response.status_code,
             status.HTTP_401_UNAUTHORIZED,
         )
+
+
+class WorkspaceDetailAPITests(APITestCase):
+
+    def setUp(self):
+        self.user = User.objects.create_user(
+            username='detail_user',
+            password='TestPassword123!'
+        )
+
+        self.other_user = User.objects.create_user(
+            username='other_detail_user',
+            password='TestPassword123!'
+        )
+
+        self.workspace = Workspace.objects.create(
+            name='Detail Workspace',
+            description='Testing workspace details',
+            created_by=self.user,
+        )
+
+        WorkspaceMembership.objects.create(
+            workspace=self.workspace,
+            user=self.user,
+            role=WorkspaceMembership.Role.OWNER,
+        )
+
+        self.url = f'/api/workspaces/{self.workspace.id}/'
+
+    def test_member_can_retrieve_workspace_details(self):
+        self.client.force_authenticate(user=self.user)
+
+        response = self.client.get(self.url)
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data['name'], 'Detail Workspace')
+
+    def test_non_member_cannot_retrieve_workspace_details(self):
+        self.client.force_authenticate(user=self.other_user)
+
+        response = self.client.get(self.url)
+
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_unauthenticated_user_cannot_retrieve_workspace_details(self):
+        response = self.client.get(self.url)
+
+        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)

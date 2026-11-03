@@ -296,3 +296,86 @@ class WorkspaceUpdateAPITests(APITestCase):
         response = self.client.patch(self.url, data, format='json')
 
         self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+
+
+class WorkspaceDeleteAPITests(APITestCase):
+
+    def setUp(self):
+        self.owner = User.objects.create_user(
+            username='delete_owner',
+            password='TestPassword123!'
+        )
+
+        self.admin = User.objects.create_user(
+            username='delete_admin',
+            password='TestPassword123!'
+        )
+
+        self.member = User.objects.create_user(
+            username='delete_member',
+            password='TestPassword123!'
+        )
+
+        self.workspace = Workspace.objects.create(
+            name='Delete Workspace',
+            description='Testing workspace deletion',
+            created_by=self.owner,
+        )
+
+        WorkspaceMembership.objects.create(
+            workspace=self.workspace,
+            user=self.owner,
+            role=WorkspaceMembership.Role.OWNER,
+        )
+
+        WorkspaceMembership.objects.create(
+            workspace=self.workspace,
+            user=self.admin,
+            role=WorkspaceMembership.Role.ADMIN,
+        )
+
+        WorkspaceMembership.objects.create(
+            workspace=self.workspace,
+            user=self.member,
+            role=WorkspaceMembership.Role.MEMBER,
+        )
+
+        self.url = f'/api/workspaces/{self.workspace.id}/delete/'
+
+    def test_owner_can_delete_workspace(self):
+        self.client.force_authenticate(user=self.owner)
+
+        response = self.client.delete(self.url)
+
+        self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
+        self.assertFalse(
+            Workspace.objects.filter(id=self.workspace.id).exists()
+        )
+
+    def test_admin_cannot_delete_workspace(self):
+        self.client.force_authenticate(user=self.admin)
+
+        response = self.client.delete(self.url)
+
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+        self.assertTrue(
+            Workspace.objects.filter(id=self.workspace.id).exists()
+        )
+
+    def test_member_cannot_delete_workspace(self):
+        self.client.force_authenticate(user=self.member)
+
+        response = self.client.delete(self.url)
+
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+        self.assertTrue(
+            Workspace.objects.filter(id=self.workspace.id).exists()
+        )
+
+    def test_unauthenticated_user_cannot_delete_workspace(self):
+        response = self.client.delete(self.url)
+
+        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+        self.assertTrue(
+            Workspace.objects.filter(id=self.workspace.id).exists()
+        )

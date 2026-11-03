@@ -55,3 +55,15 @@ class WorkspaceUpdateView(generics.UpdateAPIView):
         return Workspace.objects.filter(
             memberships__user=self.request.user
         )
+
+
+class WorkspaceDeleteView(generics.DestroyAPIView):
+
+    serializer_class = WorkspaceSerializer
+    permission_classes = [IsAuthenticated]
+
+    def get_queryset(self):
+        return Workspace.objects.filter(
+            memberships__user=self.request.user,
+            memberships__role=WorkspaceMembership.Role.OWNER,
+        )

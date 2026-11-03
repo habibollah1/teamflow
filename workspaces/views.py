@@ -1,8 +1,9 @@
 from rest_framework import generics
 from rest_framework.permissions import IsAuthenticated
+from django.db import transaction
 
-from .models import Workspace
-from .serializers import WorkspaceSerializer
+from .models import Workspace, WorkspaceMembership
+from .serializers import WorkspaceSerializer, WorkspaceCreateSerializer
 
 
 class WorkspaceListView(generics.ListAPIView):
@@ -13,4 +14,22 @@ class WorkspaceListView(generics.ListAPIView):
     def get_queryset(self):
         return Workspace.objects.filter(
             memberships__user=self.request.user
+        )
+
+
+class WorkspaceCreateView(generics.CreateAPIView):
+
+    serializer_class = WorkspaceCreateSerializer
+    permission_classes = [IsAuthenticated]
+
+    @transaction.atomic
+    def perform_create(self, serializer):
+        workspace = serializer.save(
+            created_by=self.request.user
+        )
+
+        WorkspaceMembership.objects.create(
+            workspace=workspace,
+            user=self.request.user,
+            role=WorkspaceMembership.Role.OWNER,
         )

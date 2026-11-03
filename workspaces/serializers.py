@@ -10,3 +10,11 @@ class WorkspaceSerializer(serializers.ModelSerializer):
 
         fields = ['id', 'name', 'description', 'created_at',]
         read_only_fields = ['id', 'created_at',]
+
+
+
+class WorkspaceCreateSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = Workspace
+        fields = ['name', 'description']

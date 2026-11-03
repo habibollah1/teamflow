@@ -1,4 +1,6 @@
 
+from unittest.mock import patch
+
 from django.contrib.auth import get_user_model
 from rest_framework import status
 from rest_framework.test import APITestCase
@@ -61,3 +63,107 @@ class WorkspaceListAPITests(APITestCase):
         response = self.client.get(self.url)
 
         self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+
+
+class WorkspaceCreateAPITests(APITestCase):
+
+    def setUp(self):
+        self.user = User.objects.create_user(
+            username='workspace_creator',
+            password='TestPassword123!'
+        )
+
+        self.url = '/api/workspaces/create/'
+
+        self.client.force_authenticate(user=self.user)
+
+    def test_authenticated_user_can_create_workspace(self):
+        data = {
+            'name': 'New Workspace',
+            'description': 'Created through API',
+        }
+
+        response = self.client.post(
+            self.url,
+            data,
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+
+        self.assertTrue(
+            Workspace.objects.filter(
+                name='New Workspace',
+                created_by=self.user,
+            ).exists()
+        )
+
+    def test_workspace_creator_automatically_becomes_owner(self):
+        data = {
+            'name': 'Owner Workspace',
+            'description': 'Testing automatic ownership',
+        }
+
+        response = self.client.post(
+            self.url,
+            data,
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+
+        workspace = Workspace.objects.get(
+            name='Owner Workspace'
+        )
+
+        membership = WorkspaceMembership.objects.get(
+            workspace=workspace,
+            user=self.user,
+        )
+
+        self.assertEqual(
+            membership.role,
+            WorkspaceMembership.Role.OWNER,
+        )
+
+    def test_workspace_creation_is_rolled_back_if_membership_creation_fails(self):
+        data = {
+            'name': 'Rollback Workspace',
+            'description': 'Testing atomic transaction',
+        }
+
+        with patch(
+            'workspaces.views.WorkspaceMembership.objects.create',
+            side_effect=Exception('Membership creation failed'),
+        ):
+            with self.assertRaises(Exception):
+                self.client.post(
+                    self.url,
+                    data,
+                    format='json',
+                )
+
+        self.assertFalse(
+            Workspace.objects.filter(
+                name='Rollback Workspace',
+            ).exists()
+        )
+
+    def test_unauthenticated_user_cannot_create_workspace(self):
+        self.client.force_authenticate(user=None)
+
+        data = {
+            'name': 'Unauthorized Workspace',
+            'description': 'Should not be created',
+        }
+
+        response = self.client.post(
+            self.url,
+            data,
+            format='json',
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_401_UNAUTHORIZED,
+        )

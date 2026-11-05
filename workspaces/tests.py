@@ -498,3 +498,195 @@ class WorkspaceMemberListAPITests(APITestCase):
         response = self.client.get(self.url)
 
         self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+
+
+
+class WorkspaceMemberAddAPITests(APITestCase):
+
+    def setUp(self):
+        self.owner = User.objects.create_user(
+            username='add_owner',
+            password='TestPassword123!'
+        )
+
+        self.admin = User.objects.create_user(
+            username='add_admin',
+            password='TestPassword123!'
+        )
+
+        self.member = User.objects.create_user(
+            username='add_member',
+            password='TestPassword123!'
+        )
+
+        self.other_user = User.objects.create_user(
+            username='add_other',
+            password='TestPassword123!'
+        )
+
+        self.workspace = Workspace.objects.create(
+            name='Add Member Workspace',
+            description='Workspace for add member tests',
+            created_by=self.owner,
+        )
+
+        WorkspaceMembership.objects.create(
+            workspace=self.workspace,
+            user=self.owner,
+            role=WorkspaceMembership.Role.OWNER,
+        )
+
+        WorkspaceMembership.objects.create(
+            workspace=self.workspace,
+            user=self.admin,
+            role=WorkspaceMembership.Role.ADMIN,
+        )
+
+        WorkspaceMembership.objects.create(
+            workspace=self.workspace,
+            user=self.member,
+            role=WorkspaceMembership.Role.MEMBER,
+        )
+
+        self.url = (
+            f'/api/workspaces/{self.workspace.id}/members/add/'
+        )
+
+    def test_owner_can_add_member(self):
+        self.client.force_authenticate(user=self.owner)
+
+        new_user = User.objects.create_user(
+            username='new_user_owner',
+            password='TestPassword123!'
+        )
+
+        response = self.client.post(
+            self.url,
+            {'username': new_user.username},
+            format='json',
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_201_CREATED,
+        )
+
+        membership = WorkspaceMembership.objects.get(
+            workspace=self.workspace,
+            user=new_user,
+        )
+
+        self.assertEqual(
+            membership.role,
+            WorkspaceMembership.Role.MEMBER,
+        )
+
+    def test_admin_can_add_member(self):
+        self.client.force_authenticate(user=self.admin)
+
+        new_user = User.objects.create_user(
+            username='new_user_admin',
+            password='TestPassword123!'
+        )
+
+        response = self.client.post(
+            self.url,
+            {'username': new_user.username},
+            format='json',
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_201_CREATED,
+        )
+
+        self.assertTrue(
+            WorkspaceMembership.objects.filter(
+                workspace=self.workspace,
+                user=new_user,
+                role=WorkspaceMembership.Role.MEMBER,
+            ).exists()
+        )
+
+    def test_member_cannot_add_member(self):
+        self.client.force_authenticate(user=self.member)
+
+        new_user = User.objects.create_user(
+            username='new_user_member',
+            password='TestPassword123!'
+        )
+
+        response = self.client.post(
+            self.url,
+            {'username': new_user.username},
+            format='json',
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+
+    def test_non_member_cannot_add_member(self):
+        self.client.force_authenticate(user=self.other_user)
+
+        new_user = User.objects.create_user(
+            username='new_user_other',
+            password='TestPassword123!'
+        )
+
+        response = self.client.post(
+            self.url,
+            {'username': new_user.username},
+            format='json',
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_404_NOT_FOUND,
+        )
+
+    def test_unauthenticated_user_cannot_add_member(self):
+        new_user = User.objects.create_user(
+            username='new_user_unauth',
+            password='TestPassword123!'
+        )
+
+        response = self.client.post(
+            self.url,
+            {'username': new_user.username},
+            format='json',
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_401_UNAUTHORIZED,
+        )
+
+    def test_cannot_add_nonexistent_user(self):
+        self.client.force_authenticate(user=self.owner)
+
+        response = self.client.post(
+            self.url,
+            {'username': 'nonexistent_user'},
+            format='json',
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+
+    def test_cannot_add_existing_member_again(self):
+        self.client.force_authenticate(user=self.owner)
+
+        response = self.client.post(
+            self.url,
+            {'username': self.admin.username},
+            format='json',
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )

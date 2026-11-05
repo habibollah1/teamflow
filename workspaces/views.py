@@ -1,10 +1,13 @@
-from rest_framework import generics
+from rest_framework import generics, status
 from rest_framework.permissions import IsAuthenticated
 from django.db import transaction
 from django.shortcuts import get_object_or_404
+from rest_framework.response import Response
+from rest_framework.views import APIView
 
 from .models import Workspace, WorkspaceMembership
 from .serializers import (
+    WorkspaceMemberAddSerializer,
     WorkspaceMembershipSerializer,
     WorkspaceSerializer, 
     WorkspaceCreateSerializer
@@ -89,3 +92,39 @@ class WorkspaceMemberListView(generics.ListAPIView):
         return WorkspaceMembership.objects.filter(
             workspace=workspace
         ).select_related('user')
+
+
+
+class WorkspaceMemberAddView(APIView):
+    permission_classes = [
+        IsAuthenticated,
+        IsWorkspaceOwnerOrAdmin,
+    ]
+
+    def post(self, request, pk):
+        workspace = get_object_or_404(
+            Workspace.objects.filter(
+                memberships__user=request.user
+            ),
+            pk=pk,
+        )
+
+        self.check_object_permissions(request, workspace)
+
+        serializer = WorkspaceMemberAddSerializer(
+            data=request.data,
+            context={'workspace': workspace},
+        )
+
+        serializer.is_valid(raise_exception=True)
+
+        membership = serializer.save()
+
+        response_serializer = WorkspaceMembershipSerializer(
+            membership
+        )
+
+        return Response(
+            response_serializer.data,
+            status=status.HTTP_201_CREATED,
+        )

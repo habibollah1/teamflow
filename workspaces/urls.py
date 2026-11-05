@@ -1,7 +1,14 @@
 from django.urls import path
 
-from .views import WorkspaceCreateView, WorkspaceDeleteView, WorkspaceDetailView, WorkspaceListView, WorkspaceMemberListView, WorkspaceUpdateView
-
+from .views import (
+    WorkspaceCreateView,
+    WorkspaceDeleteView,
+    WorkspaceDetailView,
+    WorkspaceListView,
+    WorkspaceMemberAddView,
+    WorkspaceMemberListView,
+    WorkspaceUpdateView,
+)
 
 urlpatterns = [
     path('', WorkspaceListView.as_view(), name='workspace-list'),
@@ -10,4 +17,5 @@ urlpatterns = [
     path('<int:pk>/update/', WorkspaceUpdateView.as_view(), name='workspace-update'),
     path('<int:pk>/delete/', WorkspaceDeleteView.as_view(), name='workspace-delete'),
     path('<int:pk>/members/', WorkspaceMemberListView.as_view(), name='workspace-member-list',),
+    path('<int:pk>/members/add/', WorkspaceMemberAddView.as_view(), name='workspace-member-add',)
 ]

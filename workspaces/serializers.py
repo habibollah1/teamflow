@@ -40,7 +40,7 @@ class WorkspaceMembershipSerializer(serializers.ModelSerializer):
         read_only_fields = fields
 
 
-User = get_user_model() 
+User = get_user_model()
 
 class WorkspaceMemberAddSerializer(serializers.Serializer):
     username = serializers.CharField()
@@ -68,3 +68,13 @@ class WorkspaceMemberAddSerializer(serializers.Serializer):
             )
 
         return attrs
+
+    def create(self, validated_data):
+        user = validated_data['username']
+        workspace = self.context['workspace']
+
+        return WorkspaceMembership.objects.create(
+            workspace=workspace,
+            user=user,
+            role=WorkspaceMembership.Role.MEMBER,
+        )

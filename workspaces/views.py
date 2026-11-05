@@ -9,6 +9,7 @@ from .serializers import (
     WorkspaceSerializer, 
     WorkspaceCreateSerializer
     )
+from .permissions import IsWorkspaceOwnerOrAdmin
 
 
 class WorkspaceListView(generics.ListAPIView):
@@ -54,7 +55,7 @@ class WorkspaceDetailView(generics.RetrieveAPIView):
 class WorkspaceUpdateView(generics.UpdateAPIView):
 
     serializer_class = WorkspaceSerializer
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, IsWorkspaceOwnerOrAdmin]
 
     def get_queryset(self):
         return Workspace.objects.filter(

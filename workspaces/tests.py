@@ -220,8 +220,18 @@ class WorkspaceDetailAPITests(APITestCase):
 class WorkspaceUpdateAPITests(APITestCase):
 
     def setUp(self):
-        self.user = User.objects.create_user(
-            username='update_user',
+        self.owner = User.objects.create_user(
+            username='update_owner',
+            password='TestPassword123!'
+        )
+
+        self.admin = User.objects.create_user(
+            username='update_admin',
+            password='TestPassword123!'
+        )
+
+        self.member = User.objects.create_user(
+            username='update_member',
             password='TestPassword123!'
         )
 
@@ -233,19 +243,31 @@ class WorkspaceUpdateAPITests(APITestCase):
         self.workspace = Workspace.objects.create(
             name='Original Workspace',
             description='Original description',
-            created_by=self.user,
+            created_by=self.owner,
         )
 
         WorkspaceMembership.objects.create(
             workspace=self.workspace,
-            user=self.user,
+            user=self.owner,
             role=WorkspaceMembership.Role.OWNER,
+        )
+
+        WorkspaceMembership.objects.create(
+            workspace=self.workspace,
+            user=self.admin,
+            role=WorkspaceMembership.Role.ADMIN,
+        )
+
+        WorkspaceMembership.objects.create(
+            workspace=self.workspace,
+            user=self.member,
+            role=WorkspaceMembership.Role.MEMBER,
         )
 
         self.url = f'/api/workspaces/{self.workspace.id}/update/'
 
-    def test_member_can_update_workspace_with_put(self):
-        self.client.force_authenticate(user=self.user)
+    def test_owner_can_update_workspace_with_put(self):
+        self.client.force_authenticate(user=self.owner)
 
         data = {
             'name': 'Updated Workspace',
@@ -261,8 +283,8 @@ class WorkspaceUpdateAPITests(APITestCase):
         self.assertEqual(self.workspace.name, 'Updated Workspace')
         self.assertEqual(self.workspace.description, 'Updated description')
 
-    def test_member_can_partially_update_workspace_with_patch(self):
-        self.client.force_authenticate(user=self.user)
+    def test_owner_can_partially_update_workspace_with_patch(self):
+        self.client.force_authenticate(user=self.owner)
 
         data = {
             'name': 'Patched Workspace',
@@ -276,6 +298,32 @@ class WorkspaceUpdateAPITests(APITestCase):
 
         self.assertEqual(self.workspace.name, 'Patched Workspace')
         self.assertEqual(self.workspace.description, 'Original description')
+
+    def test_admin_can_update_workspace(self):
+        self.client.force_authenticate(user=self.admin)
+
+        data = {
+            'name': 'Admin Updated Workspace',
+        }
+
+        response = self.client.patch(self.url, data, format='json')
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+
+        self.workspace.refresh_from_db()
+
+        self.assertEqual(self.workspace.name, 'Admin Updated Workspace')
+
+    def test_member_cannot_update_workspace(self):
+        self.client.force_authenticate(user=self.member)
+
+        data = {
+            'name': 'Unauthorized Update',
+        }
+
+        response = self.client.patch(self.url, data, format='json')
+
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
 
     def test_non_member_cannot_update_workspace(self):
         self.client.force_authenticate(user=self.other_user)

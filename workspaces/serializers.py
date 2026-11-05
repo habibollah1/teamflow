@@ -1,4 +1,5 @@
 from rest_framework import serializers
+from django.contrib.auth import get_user_model
 
 from .models import Workspace, WorkspaceMembership
 
@@ -37,3 +38,33 @@ class WorkspaceMembershipSerializer(serializers.ModelSerializer):
             'joined_at',
         ]
         read_only_fields = fields
+
+
+User = get_user_model() 
+
+class WorkspaceMemberAddSerializer(serializers.Serializer):
+    username = serializers.CharField()
+
+    def validate_username(self, value):
+        try:
+            user = User.objects.get(username=value)
+        except User.DoesNotExist:
+            raise serializers.ValidationError(
+                'User with this username does not exist.'
+            )
+
+        return user
+
+    def validate(self, attrs):
+        workspace = self.context['workspace']
+        user = attrs['username']
+
+        if WorkspaceMembership.objects.filter(
+            workspace=workspace,
+            user=user,
+        ).exists():
+            raise serializers.ValidationError(
+                'This user is already a member of this workspace.'
+            )
+
+        return attrs

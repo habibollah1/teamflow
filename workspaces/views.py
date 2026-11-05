@@ -4,6 +4,7 @@ from django.db import transaction
 from django.shortcuts import get_object_or_404
 from rest_framework.response import Response
 from rest_framework.views import APIView
+from rest_framework.exceptions import PermissionDenied
 
 from .models import Workspace, WorkspaceMembership
 from .serializers import (
@@ -127,4 +128,65 @@ class WorkspaceMemberAddView(APIView):
         return Response(
             response_serializer.data,
             status=status.HTTP_201_CREATED,
+        )
+
+
+class WorkspaceMemberRemoveView(generics.DestroyAPIView):
+    permission_classes = [IsAuthenticated]
+
+    queryset = WorkspaceMembership.objects.all()
+
+    lookup_url_kwarg = "membership_id"
+
+    def get_queryset(self):
+        workspace_id = self.kwargs["workspace_id"]
+
+        requester_membership = get_object_or_404(
+            WorkspaceMembership,
+            workspace_id=workspace_id,
+            user=self.request.user
+        )
+
+        if requester_membership.role not in [
+            WorkspaceMembership.Role.OWNER,
+            WorkspaceMembership.Role.ADMIN,
+        ]:
+            raise PermissionDenied(
+                "You do not have permission to remove members."
+            )
+
+        return WorkspaceMembership.objects.filter(
+            workspace_id=workspace_id
+        )
+
+    def perform_destroy(self, instance):
+        requester_membership = get_object_or_404(
+            WorkspaceMembership,
+            workspace_id=self.kwargs["workspace_id"],
+            user=self.request.user
+        )
+
+        requester_role = requester_membership.role
+        target_role = instance.role
+
+        if instance.user_id == self.request.user.id:
+            raise PermissionDenied(
+                "Use the leave workspace endpoint to leave."
+            )
+
+        if requester_role == WorkspaceMembership.Role.OWNER:
+            instance.delete()
+            return
+
+        if requester_role == WorkspaceMembership.Role.ADMIN:
+            if target_role != WorkspaceMembership.Role.MEMBER:
+                raise PermissionDenied(
+                    "Admins can only remove regular members."
+                )
+
+            instance.delete()
+            return
+
+        raise PermissionDenied(
+            "You do not have permission to remove members."
         )

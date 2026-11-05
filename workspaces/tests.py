@@ -690,3 +690,187 @@ class WorkspaceMemberAddAPITests(APITestCase):
             response.status_code,
             status.HTTP_400_BAD_REQUEST,
         )
+
+
+class WorkspaceMemberRemoveAPITests(APITestCase):
+
+    def setUp(self):
+        self.owner = User.objects.create_user(
+            username="owner",
+            password="testpass123"
+        )
+
+        self.admin = User.objects.create_user(
+            username="admin",
+            password="testpass123"
+        )
+
+        self.member = User.objects.create_user(
+            username="member",
+            password="testpass123"
+        )
+
+        self.other_user = User.objects.create_user(
+            username="other",
+            password="testpass123"
+        )
+
+        self.workspace = Workspace.objects.create(
+            name="Test Workspace",
+            created_by=self.owner
+        )
+
+        self.create_membership(
+            self.owner,
+            WorkspaceMembership.Role.OWNER
+        )
+
+        self.admin_membership = self.create_membership(
+            self.admin,
+            WorkspaceMembership.Role.ADMIN
+        )
+
+        self.member_membership = self.create_membership(
+            self.member,
+            WorkspaceMembership.Role.MEMBER
+        )
+
+    def create_membership(self, user, role):
+        return WorkspaceMembership.objects.create(
+            workspace=self.workspace,
+            user=user,
+            role=role
+        )
+
+    def remove_url(self, membership):
+        return (
+            f"/api/workspaces/{self.workspace.id}/"
+            f"members/{membership.id}/"
+        )
+
+    def test_owner_can_remove_member(self):
+        self.client.force_authenticate(user=self.owner)
+
+        response = self.client.delete(
+            self.remove_url(self.member_membership)
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
+
+        self.assertFalse(
+            WorkspaceMembership.objects.filter(
+                id=self.member_membership.id
+            ).exists()
+        )
+
+    def test_owner_can_remove_admin(self):
+        self.client.force_authenticate(user=self.owner)
+
+        response = self.client.delete(
+            self.remove_url(self.admin_membership)
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
+
+    def test_owner_cannot_remove_himself(self):
+        owner_membership = WorkspaceMembership.objects.get(
+            workspace=self.workspace,
+            user=self.owner
+        )
+
+        self.client.force_authenticate(user=self.owner)
+
+        response = self.client.delete(
+            self.remove_url(owner_membership)
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_admin_can_remove_member(self):
+        self.client.force_authenticate(user=self.admin)
+
+        response = self.client.delete(
+            self.remove_url(self.member_membership)
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
+
+    def test_admin_cannot_remove_another_admin(self):
+        another_admin = User.objects.create_user(
+            username="admin2",
+            password="testpass123"
+        )
+
+        another_admin_membership = self.create_membership(
+            another_admin,
+            WorkspaceMembership.Role.ADMIN
+        )
+
+        self.client.force_authenticate(user=self.admin)
+
+        response = self.client.delete(
+            self.remove_url(another_admin_membership)
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_admin_cannot_remove_owner(self):
+        owner_membership = WorkspaceMembership.objects.get(
+            workspace=self.workspace,
+            user=self.owner
+        )
+
+        self.client.force_authenticate(user=self.admin)
+
+        response = self.client.delete(
+            self.remove_url(owner_membership)
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_member_cannot_remove_another_member(self):
+        self.client.force_authenticate(user=self.member)
+
+        response = self.client.delete(
+            self.remove_url(self.admin_membership)
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_non_member_cannot_remove_workspace_member(self):
+        self.client.force_authenticate(user=self.other_user)
+
+        response = self.client.delete(
+            self.remove_url(self.member_membership)
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_unauthenticated_user_cannot_remove_member(self):
+        response = self.client.delete(
+            self.remove_url(self.member_membership)
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+
+    def test_cannot_remove_nonexistent_membership(self):
+        self.client.force_authenticate(user=self.owner)
+
+        response = self.client.delete(
+            f"/api/workspaces/{self.workspace.id}/members/99999/"
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_removing_membership_does_not_delete_user(self):
+        self.client.force_authenticate(user=self.owner)
+
+        response = self.client.delete(
+            self.remove_url(self.member_membership)
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
+
+        self.assertTrue(
+            User.objects.filter(id=self.member.id).exists()
+        )

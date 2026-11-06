@@ -78,3 +78,36 @@ class WorkspaceMemberAddSerializer(serializers.Serializer):
             user=user,
             role=WorkspaceMembership.Role.MEMBER,
         )
+
+
+class WorkspaceTransferOwnershipSerializer(serializers.Serializer):
+    new_owner_id = serializers.IntegerField()
+
+    def validate_new_owner_id(self, value):
+        workspace = self.context['workspace']
+        requester = self.context['request'].user
+
+        if value == requester.id:
+            raise serializers.ValidationError(
+                'You are already the owner of this workspace.'
+            )
+
+        membership = WorkspaceMembership.objects.filter(
+            workspace=workspace,
+            user_id=value,
+        ).first()
+
+        if membership is None:
+            raise serializers.ValidationError(
+                'The selected user is not a member of this workspace.'
+            )
+
+        if membership.role not in [
+            WorkspaceMembership.Role.ADMIN,
+            WorkspaceMembership.Role.MEMBER,
+        ]:
+            raise serializers.ValidationError(
+                'The selected user cannot become the owner.'
+            )
+
+        return value

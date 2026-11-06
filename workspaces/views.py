@@ -11,7 +11,8 @@ from .serializers import (
     WorkspaceMemberAddSerializer,
     WorkspaceMembershipSerializer,
     WorkspaceSerializer, 
-    WorkspaceCreateSerializer
+    WorkspaceCreateSerializer,
+    WorkspaceTransferOwnershipSerializer
     )
 from .permissions import IsWorkspaceOwnerOrAdmin
 
@@ -211,3 +212,61 @@ class WorkspaceLeaveView(APIView):
         membership.delete()
 
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class WorkspaceTransferOwnershipView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    @transaction.atomic
+    def post(self, request, workspace_id):
+        workspace = get_object_or_404(
+            Workspace.objects.select_for_update(),
+            pk=workspace_id,
+        )
+
+        current_owner = get_object_or_404(
+            WorkspaceMembership.objects.select_for_update(),
+            workspace=workspace,
+            user=request.user,
+        )
+
+        if current_owner.role != WorkspaceMembership.Role.OWNER:
+            raise PermissionDenied(
+                "Only the workspace owner can transfer ownership."
+            )
+
+        serializer = WorkspaceTransferOwnershipSerializer(
+            data=request.data,
+            context={
+                'workspace': workspace,
+                'request': request,
+            },
+        )
+        serializer.is_valid(raise_exception=True)
+
+        new_owner = get_object_or_404(
+            WorkspaceMembership.objects.select_for_update(),
+            workspace=workspace,
+            user_id=serializer.validated_data['new_owner_id'],
+        )
+
+        if new_owner.role not in [
+            WorkspaceMembership.Role.ADMIN,
+            WorkspaceMembership.Role.MEMBER,
+        ]:
+            raise PermissionDenied(
+                "The selected user cannot become the owner."
+            )
+
+        current_owner.role = WorkspaceMembership.Role.MEMBER
+        new_owner.role = WorkspaceMembership.Role.OWNER
+
+        WorkspaceMembership.objects.bulk_update(
+            [current_owner, new_owner],
+            ['role'],
+        )
+
+        return Response(
+            WorkspaceMembershipSerializer(new_owner).data,
+            status=status.HTTP_200_OK,
+        )

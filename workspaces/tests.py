@@ -1073,3 +1073,217 @@ class WorkspaceLeaveAPITests(APITestCase):
             response.status_code,
             status.HTTP_404_NOT_FOUND,
         )
+
+
+class WorkspaceTransferOwnershipAPITests(APITestCase):
+
+    def setUp(self):
+        self.owner = User.objects.create_user(
+            username='owner',
+            password='testpass123',
+        )
+        self.admin = User.objects.create_user(
+            username='admin',
+            password='testpass123',
+        )
+        self.member = User.objects.create_user(
+            username='member',
+            password='testpass123',
+        )
+        self.outsider = User.objects.create_user(
+            username='outsider',
+            password='testpass123',
+        )
+
+        self.workspace = Workspace.objects.create(
+            name='Test Workspace',
+            created_by=self.owner,
+        )
+
+        self.owner_membership = WorkspaceMembership.objects.create(
+            workspace=self.workspace,
+            user=self.owner,
+            role=WorkspaceMembership.Role.OWNER,
+        )
+
+        self.admin_membership = WorkspaceMembership.objects.create(
+            workspace=self.workspace,
+            user=self.admin,
+            role=WorkspaceMembership.Role.ADMIN,
+        )
+
+        self.member_membership = WorkspaceMembership.objects.create(
+            workspace=self.workspace,
+            user=self.member,
+            role=WorkspaceMembership.Role.MEMBER,
+        )
+
+        self.url = (
+            f'/api/workspaces/{self.workspace.id}/transfer-ownership/'
+        )
+
+    def transfer(self, user, new_owner_id):
+        self.client.force_authenticate(user=user)
+        return self.client.post(
+            self.url,
+            {'new_owner_id': new_owner_id},
+            format='json',
+        )
+
+    def test_owner_can_transfer_ownership_to_member(self):
+        response = self.transfer(
+            self.owner,
+            self.member.id,
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+
+        self.owner_membership.refresh_from_db()
+        self.member_membership.refresh_from_db()
+
+        self.assertEqual(
+            self.owner_membership.role,
+            WorkspaceMembership.Role.MEMBER,
+        )
+        self.assertEqual(
+            self.member_membership.role,
+            WorkspaceMembership.Role.OWNER,
+        )
+
+    def test_owner_can_transfer_ownership_to_admin(self):
+        response = self.transfer(
+            self.owner,
+            self.admin.id,
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+
+        self.owner_membership.refresh_from_db()
+        self.admin_membership.refresh_from_db()
+
+        self.assertEqual(
+            self.owner_membership.role,
+            WorkspaceMembership.Role.MEMBER,
+        )
+        self.assertEqual(
+            self.admin_membership.role,
+            WorkspaceMembership.Role.OWNER,
+        )
+
+    def test_non_owner_cannot_transfer_ownership(self):
+        response = self.transfer(
+            self.admin,
+            self.member.id,
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_member_cannot_transfer_ownership(self):
+        response = self.transfer(
+            self.member,
+            self.admin.id,
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_owner_cannot_transfer_ownership_to_self(self):
+        response = self.transfer(
+            self.owner,
+            self.owner.id,
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_owner_cannot_transfer_ownership_to_non_member(self):
+        response = self.transfer(
+            self.owner,
+            self.outsider.id,
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_owner_cannot_transfer_ownership_to_invalid_user(self):
+        response = self.transfer(
+            self.owner,
+            999999,
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_unauthenticated_user_cannot_transfer_ownership(self):
+        response = self.client.post(
+            self.url,
+            {'new_owner_id': self.member.id},
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+
+    def test_transfer_does_not_delete_memberships(self):
+        response = self.transfer(
+            self.owner,
+            self.member.id,
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+
+        self.assertEqual(
+            WorkspaceMembership.objects.filter(
+                workspace=self.workspace
+            ).count(),
+            3,
+        )
+
+    def test_transfer_preserves_single_owner(self):
+        response = self.transfer(
+            self.owner,
+            self.member.id,
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+
+        owner_count = WorkspaceMembership.objects.filter(
+            workspace=self.workspace,
+            role=WorkspaceMembership.Role.OWNER,
+        ).count()
+
+        self.assertEqual(owner_count, 1)
+
+    def test_transfer_to_another_workspace_member_is_not_allowed(self):
+        another_workspace = Workspace.objects.create(
+            name='Another Workspace',
+            created_by=self.owner,
+        )
+
+        WorkspaceMembership.objects.create(
+            workspace=another_workspace,
+            user=self.outsider,
+            role=WorkspaceMembership.Role.MEMBER,
+        )
+
+        response = self.transfer(
+            self.owner,
+            self.outsider.id,
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_failed_transfer_does_not_change_roles(self):
+        response = self.transfer(
+            self.owner,
+            self.outsider.id,
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+        self.owner_membership.refresh_from_db()
+        self.member_membership.refresh_from_db()
+
+        self.assertEqual(
+            self.owner_membership.role,
+            WorkspaceMembership.Role.OWNER,
+        )
+        self.assertEqual(
+            self.member_membership.role,
+            WorkspaceMembership.Role.MEMBER,
+        )

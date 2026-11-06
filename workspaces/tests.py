@@ -874,3 +874,202 @@ class WorkspaceMemberRemoveAPITests(APITestCase):
         self.assertTrue(
             User.objects.filter(id=self.member.id).exists()
         )
+
+
+class WorkspaceLeaveAPITests(APITestCase):
+
+    def setUp(self):
+        self.owner = User.objects.create_user(
+            username='leave_owner',
+            password='TestPassword123!'
+        )
+
+        self.admin = User.objects.create_user(
+            username='leave_admin',
+            password='TestPassword123!'
+        )
+
+        self.member = User.objects.create_user(
+            username='leave_member',
+            password='TestPassword123!'
+        )
+
+        self.outsider = User.objects.create_user(
+            username='leave_outsider',
+            password='TestPassword123!'
+        )
+
+        self.workspace = Workspace.objects.create(
+            name='Leave Workspace',
+            created_by=self.owner,
+        )
+
+        self.owner_membership = self.create_membership(
+            self.owner,
+            self.workspace,
+            WorkspaceMembership.Role.OWNER,
+        )
+
+        self.admin_membership = self.create_membership(
+            self.admin,
+            self.workspace,
+            WorkspaceMembership.Role.ADMIN,
+        )
+
+        self.member_membership = self.create_membership(
+            self.member,
+            self.workspace,
+            WorkspaceMembership.Role.MEMBER,
+        )
+
+        self.url = (
+            f'/api/workspaces/{self.workspace.id}/members/me/'
+        )
+
+    def create_membership(self, user, workspace, role):
+        return WorkspaceMembership.objects.create(
+            workspace=workspace,
+            user=user,
+            role=role,
+        )
+
+    def test_member_can_leave_workspace(self):
+        self.client.force_authenticate(user=self.member)
+
+        response = self.client.delete(self.url)
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_204_NO_CONTENT,
+        )
+
+        self.assertFalse(
+            WorkspaceMembership.objects.filter(
+                id=self.member_membership.id
+            ).exists()
+        )
+
+    def test_admin_can_leave_workspace(self):
+        self.client.force_authenticate(user=self.admin)
+
+        response = self.client.delete(self.url)
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_204_NO_CONTENT,
+        )
+
+        self.assertFalse(
+            WorkspaceMembership.objects.filter(
+                id=self.admin_membership.id
+            ).exists()
+        )
+
+    def test_owner_cannot_leave_workspace(self):
+        self.client.force_authenticate(user=self.owner)
+
+        response = self.client.delete(self.url)
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+
+        self.assertTrue(
+            WorkspaceMembership.objects.filter(
+                id=self.owner_membership.id
+            ).exists()
+        )
+
+    def test_non_member_cannot_leave_workspace(self):
+        self.client.force_authenticate(user=self.outsider)
+
+        response = self.client.delete(self.url)
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_404_NOT_FOUND,
+        )
+
+    def test_unauthenticated_user_cannot_leave_workspace(self):
+        response = self.client.delete(self.url)
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_401_UNAUTHORIZED,
+        )
+
+    def test_leaving_workspace_does_not_delete_user(self):
+        self.client.force_authenticate(user=self.member)
+
+        response = self.client.delete(self.url)
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_204_NO_CONTENT,
+        )
+
+        self.assertTrue(
+            User.objects.filter(id=self.member.id).exists()
+        )
+
+    def test_leaving_workspace_does_not_affect_other_memberships(self):
+        another_workspace = Workspace.objects.create(
+            name='Another Workspace',
+            created_by=self.owner,
+        )
+
+        another_membership = self.create_membership(
+            self.member,
+            another_workspace,
+            WorkspaceMembership.Role.ADMIN,
+        )
+
+        self.client.force_authenticate(user=self.member)
+
+        response = self.client.delete(self.url)
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_204_NO_CONTENT,
+        )
+
+        self.assertTrue(
+            WorkspaceMembership.objects.filter(
+                id=another_membership.id
+            ).exists()
+        )
+
+    def test_leaving_workspace_does_not_delete_other_members(self):
+        self.client.force_authenticate(user=self.member)
+
+        response = self.client.delete(self.url)
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_204_NO_CONTENT,
+        )
+
+        self.assertTrue(
+            WorkspaceMembership.objects.filter(
+                id=self.owner_membership.id
+            ).exists()
+        )
+
+        self.assertTrue(
+            WorkspaceMembership.objects.filter(
+                id=self.admin_membership.id
+            ).exists()
+        )
+
+    def test_cannot_leave_nonexistent_workspace(self):
+        self.client.force_authenticate(user=self.member)
+
+        response = self.client.delete(
+            '/api/workspaces/99999/members/me/'
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_404_NOT_FOUND,
+        )

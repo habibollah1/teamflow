@@ -190,3 +190,24 @@ class WorkspaceMemberRemoveView(generics.DestroyAPIView):
         raise PermissionDenied(
             "You do not have permission to remove members."
         )
+
+
+class WorkspaceLeaveView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    @transaction.atomic
+    def delete(self, request, workspace_id):
+        membership = get_object_or_404(
+            WorkspaceMembership.objects.select_for_update(),
+            workspace_id=workspace_id,
+            user=request.user,
+        )
+
+        if membership.role == WorkspaceMembership.Role.OWNER:
+            raise PermissionDenied(
+                "Owners must transfer ownership before leaving."
+            )
+
+        membership.delete()
+
+        return Response(status=status.HTTP_204_NO_CONTENT)

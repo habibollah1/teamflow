@@ -4,6 +4,7 @@ from .views import (
     WorkspaceCreateView,
     WorkspaceDeleteView,
     WorkspaceDetailView,
+    WorkspaceLeaveView,
     WorkspaceListView,
     WorkspaceMemberAddView,
     WorkspaceMemberListView,
@@ -21,4 +22,5 @@ urlpatterns = [
     path('<int:pk>/members/add/', WorkspaceMemberAddView.as_view(), name='workspace-member-add',),
     path("<int:workspace_id>/members/<int:membership_id>/",
     WorkspaceMemberRemoveView.as_view(), name="workspace-member-remove",),
+    path('<int:workspace_id>/members/me/', WorkspaceLeaveView.as_view(), name='workspace-leave',),
 ]

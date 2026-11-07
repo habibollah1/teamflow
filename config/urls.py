@@ -26,4 +26,5 @@ urlpatterns = [
     path('auth/', include('djoser.urls.jwt')),
 
     path('api/workspaces/', include('workspaces.urls')),
+    path('api/', include('projects.urls')),
 ]

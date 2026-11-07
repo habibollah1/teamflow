@@ -22,3 +22,21 @@ class WorkspaceProjectListView(generics.ListAPIView):
         )
 
         return Project.objects.filter(workspace=workspace)
+
+
+class WorkspaceProjectDetailView(generics.RetrieveAPIView):
+
+    serializer_class = ProjectListSerializer
+    permission_classes = [IsAuthenticated]
+
+    lookup_url_kwarg = 'project_id'
+
+    def get_queryset(self):
+        workspace = get_object_or_404(
+            Workspace.objects.filter(
+                memberships__user=self.request.user
+            ),
+            pk=self.kwargs['workspace_id'],
+        )
+
+        return Project.objects.filter(workspace=workspace)

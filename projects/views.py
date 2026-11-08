@@ -6,7 +6,7 @@ from .permissions import CanManageWorkspaceProjects
 from workspaces.models import Workspace
 
 from .models import Project
-from .serializers import ProjectCreateSerializer, ProjectListSerializer
+from .serializers import ProjectCreateSerializer, ProjectListSerializer, ProjectUpdateSerializer
 
 
 class WorkspaceProjectListView(generics.ListAPIView):
@@ -25,12 +25,19 @@ class WorkspaceProjectListView(generics.ListAPIView):
         return Project.objects.filter(workspace=workspace)
 
 
-class WorkspaceProjectDetailView(generics.RetrieveAPIView):
-
+class WorkspaceProjectDetailView(generics.RetrieveUpdateAPIView):
     serializer_class = ProjectListSerializer
-    permission_classes = [IsAuthenticated]
-
+    permission_classes = [
+        IsAuthenticated,
+        CanManageWorkspaceProjects,
+    ]
     lookup_url_kwarg = 'project_id'
+
+    def get_serializer_class(self):
+        if self.request.method == 'PATCH':
+            return ProjectUpdateSerializer
+
+        return ProjectListSerializer
 
     def get_queryset(self):
         workspace = get_object_or_404(
@@ -39,7 +46,6 @@ class WorkspaceProjectDetailView(generics.RetrieveAPIView):
             ),
             pk=self.kwargs['workspace_id'],
         )
-
         return Project.objects.filter(workspace=workspace)
 
 

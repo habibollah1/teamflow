@@ -1,4 +1,4 @@
-from rest_framework.permissions import BasePermission
+from rest_framework.permissions import BasePermission, SAFE_METHODS
 
 from workspaces.models import WorkspaceMembership
 
@@ -16,7 +16,12 @@ class IsWorkspaceMember(BasePermission):
 
 class CanManageWorkspaceProjects(BasePermission):
 
+
     def has_object_permission(self, request, view, obj):
+        if request.method in SAFE_METHODS:
+            return True
+
+
         workspace = getattr(obj, 'workspace', obj)
 
         return WorkspaceMembership.objects.filter(

@@ -462,3 +462,240 @@ class ProjectCreateAPITests(APITestCase):
         )
 
         self.assertEqual(Project.objects.count(), 0)
+
+
+class ProjectUpdateAPITests(APITestCase):
+
+    def setUp(self):
+        User = get_user_model()
+
+        self.owner = User.objects.create_user(
+            username='update_owner',
+            password='testpass123',
+        )
+
+        self.admin = User.objects.create_user(
+            username='update_admin',
+            password='testpass123',
+        )
+
+        self.member = User.objects.create_user(
+            username='update_member',
+            password='testpass123',
+        )
+
+        self.outsider = User.objects.create_user(
+            username='update_outsider',
+            password='testpass123',
+        )
+
+        self.workspace = Workspace.objects.create(
+            name='Update Workspace',
+            created_by=self.owner,
+        )
+
+        WorkspaceMembership.objects.create(
+            workspace=self.workspace,
+            user=self.owner,
+            role=WorkspaceMembership.Role.OWNER,
+        )
+
+        WorkspaceMembership.objects.create(
+            workspace=self.workspace,
+            user=self.admin,
+            role=WorkspaceMembership.Role.ADMIN,
+        )
+
+        WorkspaceMembership.objects.create(
+            workspace=self.workspace,
+            user=self.member,
+            role=WorkspaceMembership.Role.MEMBER,
+        )
+
+        self.project = Project.objects.create(
+            workspace=self.workspace,
+            name='Website',
+            key='WEB',
+            description='Website project',
+            created_by=self.owner,
+        )
+
+        self.url = reverse(
+            'workspace-project-detail',
+            kwargs={
+                'workspace_id': self.workspace.id,
+                'project_id': self.project.id,
+            },
+        )
+
+        self.data = {
+            'name': 'Updated Website',
+            'key': 'NEW',
+            'description': 'Updated description',
+        }
+
+    def test_owner_can_update_project(self):
+        self.client.force_authenticate(user=self.owner)
+
+        response = self.client.patch(
+            self.url,
+            self.data,
+            format='json',
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_200_OK,
+        )
+
+        self.project.refresh_from_db()
+
+        self.assertEqual(self.project.name, 'Updated Website')
+        self.assertEqual(self.project.key, 'NEW')
+        self.assertEqual(
+            self.project.description,
+            'Updated description',
+        )
+
+    def test_admin_can_update_project(self):
+        self.client.force_authenticate(user=self.admin)
+
+        response = self.client.patch(
+            self.url,
+            self.data,
+            format='json',
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_200_OK,
+        )
+
+    def test_member_cannot_update_project(self):
+        self.client.force_authenticate(user=self.member)
+
+        response = self.client.patch(
+            self.url,
+            self.data,
+            format='json',
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+
+    def test_non_member_cannot_update_project(self):
+        self.client.force_authenticate(user=self.outsider)
+
+        response = self.client.patch(
+            self.url,
+            self.data,
+            format='json',
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_404_NOT_FOUND,
+        )
+
+    def test_unauthenticated_user_cannot_update_project(self):
+        response = self.client.patch(
+            self.url,
+            self.data,
+            format='json',
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_401_UNAUTHORIZED,
+        )
+
+    def test_member_can_retrieve_project(self):
+        self.client.force_authenticate(user=self.member)
+
+        response = self.client.get(self.url)
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_200_OK,
+        )
+
+    def test_project_key_is_normalized(self):
+        self.client.force_authenticate(user=self.owner)
+
+        data = {'key': ' new '}
+
+        response = self.client.patch(
+            self.url,
+            data,
+            format='json',
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_200_OK,
+        )
+
+        self.project.refresh_from_db()
+
+        self.assertEqual(self.project.key, 'NEW')
+
+    def test_duplicate_project_key_in_same_workspace_is_rejected(self):
+        Project.objects.create(
+            workspace=self.workspace,
+            name='Another Project',
+            key='APP',
+            description='Another project',
+            created_by=self.owner,
+        )
+
+        self.client.force_authenticate(user=self.owner)
+
+        response = self.client.patch(
+            self.url,
+            {'key': 'APP'},
+            format='json',
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+
+    def test_project_key_must_contain_only_english_letters_and_numbers(self):
+        self.client.force_authenticate(user=self.owner)
+
+        response = self.client.patch(
+            self.url,
+            {'key': 'WEB-1'},
+            format='json',
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+
+    def test_project_can_be_updated_with_partial_data(self):
+        self.client.force_authenticate(user=self.owner)
+
+        response = self.client.patch(
+            self.url,
+            {'name': 'New Name'},
+            format='json',
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_200_OK,
+        )
+
+        self.project.refresh_from_db()
+
+        self.assertEqual(self.project.name, 'New Name')
+        self.assertEqual(self.project.key, 'WEB')
+        self.assertEqual(
+            self.project.description,
+            'Website project',
+        )

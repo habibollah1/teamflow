@@ -152,7 +152,6 @@ class TaskListAPITests(APITestCase):
         )
 
 
-
 class TaskDetailAPITests(APITestCase):
     def setUp(self):
         self.owner = User.objects.create_user(
@@ -344,3 +343,298 @@ class TaskDetailAPITests(APITestCase):
             response.status_code,
             status.HTTP_404_NOT_FOUND,
         )
+
+
+User = get_user_model()
+
+class TaskCreateAPITests(APITestCase):
+
+    def setUp(self):
+        self.owner = User.objects.create_user(
+            username='owner',
+            password='testpass123',
+        )
+
+        self.admin = User.objects.create_user(
+            username='admin',
+            password='testpass123',
+        )
+
+        self.member = User.objects.create_user(
+            username='member',
+            password='testpass123',
+        )
+
+        self.outsider = User.objects.create_user(
+            username='outsider',
+            password='testpass123',
+        )
+
+        self.workspace = Workspace.objects.create(
+            name='Test Workspace',
+            created_by=self.owner,
+        )
+
+        WorkspaceMembership.objects.create(
+            workspace=self.workspace,
+            user=self.owner,
+            role=WorkspaceMembership.Role.OWNER,
+        )
+
+        WorkspaceMembership.objects.create(
+            workspace=self.workspace,
+            user=self.admin,
+            role=WorkspaceMembership.Role.ADMIN,
+        )
+
+        WorkspaceMembership.objects.create(
+            workspace=self.workspace,
+            user=self.member,
+            role=WorkspaceMembership.Role.MEMBER,
+        )
+
+        self.project = Project.objects.create(
+            workspace=self.workspace,
+            name='Test Project',
+            key='TEST',
+            description='Test project description',
+            created_by=self.owner,
+        )
+
+        self.url = (
+            f'/api/workspaces/{self.workspace.id}/'
+            f'projects/{self.project.id}/tasks/create/'
+        )
+
+        self.valid_payload = {
+            'title': 'Test Task',
+            'description': 'Test task description',
+            'status': Task.Status.TODO,
+            'priority': Task.Priority.HIGH,
+        }
+
+    def test_owner_can_create_task(self):
+        self.client.force_authenticate(user=self.owner)
+
+        response = self.client.post(
+            self.url,
+            self.valid_payload,
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(Task.objects.count(), 1)
+
+        task = Task.objects.first()
+
+        self.assertEqual(task.title, 'Test Task')
+        self.assertEqual(task.project, self.project)
+        self.assertEqual(task.created_by, self.owner)
+
+    def test_admin_can_create_task(self):
+        self.client.force_authenticate(user=self.admin)
+
+        response = self.client.post(
+            self.url,
+            self.valid_payload,
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(Task.objects.count(), 1)
+
+        task = Task.objects.first()
+
+        self.assertEqual(task.created_by, self.admin)
+        self.assertEqual(task.project, self.project)
+
+    def test_member_cannot_create_task(self):
+        self.client.force_authenticate(user=self.member)
+
+        response = self.client.post(
+            self.url,
+            self.valid_payload,
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertEqual(Task.objects.count(), 0)
+
+    def test_outsider_cannot_create_task(self):
+        self.client.force_authenticate(user=self.outsider)
+
+        response = self.client.post(
+            self.url,
+            self.valid_payload,
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+        self.assertEqual(Task.objects.count(), 0)
+
+    def test_anonymous_user_cannot_create_task(self):
+        response = self.client.post(
+            self.url,
+            self.valid_payload,
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+        self.assertEqual(Task.objects.count(), 0)
+
+    def test_cannot_create_task_for_project_in_another_workspace(self):
+        another_workspace = Workspace.objects.create(
+            name='Another Workspace',
+            created_by=self.outsider,
+        )
+
+        another_project = Project.objects.create(
+            workspace=another_workspace,
+            name='Another Project',
+            key='OTHER',
+            description='Another project description',
+            created_by=self.outsider,
+        )
+
+        self.client.force_authenticate(user=self.owner)
+
+        url = (
+            f'/api/workspaces/{self.workspace.id}/'
+            f'projects/{another_project.id}/tasks/create/'
+        )
+
+        response = self.client.post(
+            url,
+            self.valid_payload,
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+        self.assertEqual(Task.objects.count(), 0)
+
+    def test_cannot_create_task_for_nonexistent_project(self):
+        self.client.force_authenticate(user=self.owner)
+
+        url = (
+            f'/api/workspaces/{self.workspace.id}/'
+            f'projects/99999/tasks/create/'
+        )
+
+        response = self.client.post(
+            url,
+            self.valid_payload,
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+        self.assertEqual(Task.objects.count(), 0)
+
+    def test_created_by_is_set_from_request_user(self):
+        self.client.force_authenticate(user=self.admin)
+
+        payload = {
+            **self.valid_payload,
+            'created_by': self.outsider.id,
+        }
+
+        response = self.client.post(
+            self.url,
+            payload,
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+
+        task = Task.objects.get()
+
+        self.assertEqual(task.created_by, self.admin)
+
+    def test_project_is_set_from_url_not_request_data(self):
+        another_workspace = Workspace.objects.create(
+            name='Another Workspace',
+            created_by=self.outsider,
+        )
+
+        another_project = Project.objects.create(
+            workspace=another_workspace,
+            name='Another Project',
+            key='OTHER',
+            description='Another project description',
+            created_by=self.outsider,
+        )
+
+        self.client.force_authenticate(user=self.owner)
+
+        payload = {
+            **self.valid_payload,
+            'project': another_project.id,
+        }
+
+        response = self.client.post(
+            self.url,
+            payload,
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+
+        task = Task.objects.get()
+
+        self.assertEqual(task.project, self.project)
+
+    def test_member_can_be_assigned_to_task(self):
+        self.client.force_authenticate(user=self.owner)
+
+        payload = {
+            **self.valid_payload,
+            'assigned_to': self.member.id,
+        }
+
+        response = self.client.post(
+            self.url,
+            payload,
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+
+        task = Task.objects.get()
+
+        self.assertEqual(task.assigned_to, self.member)
+
+    def test_cannot_assign_task_to_non_workspace_member(self):
+        self.client.force_authenticate(user=self.owner)
+
+        payload = {
+            **self.valid_payload,
+            'assigned_to': self.outsider.id,
+        }
+
+        response = self.client.post(
+            self.url,
+            payload,
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(Task.objects.count(), 0)
+
+    def test_task_is_created_with_default_values(self):
+        self.client.force_authenticate(user=self.owner)
+
+        payload = {
+            'title': 'Default Task',
+        }
+
+        response = self.client.post(
+            self.url,
+            payload,
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+
+        task = Task.objects.get()
+
+        self.assertEqual(task.status, Task.Status.TODO)
+        self.assertEqual(task.priority, Task.Priority.MEDIUM)

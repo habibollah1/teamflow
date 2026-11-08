@@ -26,6 +26,14 @@ class WorkspaceProjectListView(generics.ListAPIView):
 
 
 class WorkspaceProjectDetailView(generics.RetrieveUpdateDestroyAPIView):
+    http_method_names = [
+    'get',
+    'patch',
+    'delete',
+    'head',
+    'options',
+    ]
+
     serializer_class = ProjectListSerializer
     permission_classes = [
         IsAuthenticated,

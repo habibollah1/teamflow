@@ -699,6 +699,19 @@ class ProjectUpdateAPITests(APITestCase):
             self.project.description,
             'Website project',
         )
+    def test_put_method_is_not_allowed(self):
+        self.client.force_authenticate(user=self.owner)
+
+        response = self.client.put(
+            self.url,
+            {},
+            format='json',
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_405_METHOD_NOT_ALLOWED,
+        )
 
 
 class ProjectDeleteAPITests(APITestCase):

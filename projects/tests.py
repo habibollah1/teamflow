@@ -1,6 +1,7 @@
 from django.contrib.auth import get_user_model
 from rest_framework import status
 from rest_framework.test import APITestCase
+from django.urls import reverse
 
 from projects.models import Project
 from workspaces.models import Workspace, WorkspaceMembership
@@ -248,3 +249,216 @@ class ProjectDetailAPITests(APITestCase):
         response = self.client.get(url)
 
         self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+
+class ProjectCreateAPITests(APITestCase):
+
+    def setUp(self):
+        User = get_user_model()
+
+        self.owner = User.objects.create_user(
+            username='create_owner',
+            password='testpass123',
+        )
+
+        self.admin = User.objects.create_user(
+            username='create_admin',
+            password='testpass123',
+        )
+
+        self.member = User.objects.create_user(
+            username='create_member',
+            password='testpass123',
+        )
+
+        self.outsider = User.objects.create_user(
+            username='create_outsider',
+            password='testpass123',
+        )
+
+        self.workspace = Workspace.objects.create(
+            name='Create Workspace',
+            created_by=self.owner,
+        )
+
+        WorkspaceMembership.objects.create(
+            workspace=self.workspace,
+            user=self.owner,
+            role=WorkspaceMembership.Role.OWNER,
+        )
+
+        WorkspaceMembership.objects.create(
+            workspace=self.workspace,
+            user=self.admin,
+            role=WorkspaceMembership.Role.ADMIN,
+        )
+
+        WorkspaceMembership.objects.create(
+            workspace=self.workspace,
+            user=self.member,
+            role=WorkspaceMembership.Role.MEMBER,
+        )
+
+        self.url = reverse(
+            'workspace-project-create',
+            kwargs={'workspace_id': self.workspace.id},
+        )
+
+        self.data = {
+            'name': 'Website',
+            'key': 'WEB',
+            'description': 'Website project',
+        }
+
+    def test_owner_can_create_project(self):
+        self.client.force_authenticate(user=self.owner)
+
+        response = self.client.post(
+            self.url,
+            self.data,
+            format='json',
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_201_CREATED,
+        )
+
+        self.assertEqual(Project.objects.count(), 1)
+
+        project = Project.objects.get()
+
+        self.assertEqual(project.workspace, self.workspace)
+        self.assertEqual(project.created_by, self.owner)
+        self.assertEqual(project.name, 'Website')
+        self.assertEqual(project.key, 'WEB')
+
+    def test_admin_can_create_project(self):
+        self.client.force_authenticate(user=self.admin)
+
+        response = self.client.post(
+            self.url,
+            self.data,
+            format='json',
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_201_CREATED,
+        )
+
+        self.assertEqual(Project.objects.count(), 1)
+
+    def test_member_cannot_create_project(self):
+        self.client.force_authenticate(user=self.member)
+
+        response = self.client.post(
+            self.url,
+            self.data,
+            format='json',
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+
+        self.assertEqual(Project.objects.count(), 0)
+
+    def test_non_member_cannot_create_project(self):
+        self.client.force_authenticate(user=self.outsider)
+
+        response = self.client.post(
+            self.url,
+            self.data,
+            format='json',
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_404_NOT_FOUND,
+        )
+
+        self.assertEqual(Project.objects.count(), 0)
+
+    def test_unauthenticated_user_cannot_create_project(self):
+        response = self.client.post(
+            self.url,
+            self.data,
+            format='json',
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_401_UNAUTHORIZED,
+        )
+
+        self.assertEqual(Project.objects.count(), 0)
+
+    def test_project_key_is_normalized(self):
+        self.client.force_authenticate(user=self.owner)
+
+        data = self.data.copy()
+        data['key'] = ' web '
+
+        response = self.client.post(
+            self.url,
+            data,
+            format='json',
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_201_CREATED,
+        )
+
+        project = Project.objects.get()
+
+        self.assertEqual(project.key, 'WEB')
+
+    def test_duplicate_project_key_in_same_workspace_is_rejected(self):
+        self.client.force_authenticate(user=self.owner)
+
+        self.client.post(
+            self.url,
+            self.data,
+            format='json',
+        )
+
+        duplicate_data = {
+            'name': 'Another Website',
+            'key': 'WEB',
+            'description': 'Another project',
+        }
+
+        response = self.client.post(
+            self.url,
+            duplicate_data,
+            format='json',
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+
+        self.assertEqual(Project.objects.count(), 1)
+
+    def test_project_key_must_contain_only_english_letters_and_numbers(self):
+        self.client.force_authenticate(user=self.owner)
+
+        data = self.data.copy()
+        data['key'] = 'WEB-1'
+
+        response = self.client.post(
+            self.url,
+            data,
+            format='json',
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+
+        self.assertEqual(Project.objects.count(), 0)

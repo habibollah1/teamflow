@@ -699,3 +699,163 @@ class ProjectUpdateAPITests(APITestCase):
             self.project.description,
             'Website project',
         )
+
+
+class ProjectDeleteAPITests(APITestCase):
+
+    def setUp(self):
+        User = get_user_model()
+
+        self.owner = User.objects.create_user(
+            username='delete_owner',
+            password='testpass123',
+        )
+
+        self.admin = User.objects.create_user(
+            username='delete_admin',
+            password='testpass123',
+        )
+
+        self.member = User.objects.create_user(
+            username='delete_member',
+            password='testpass123',
+        )
+
+        self.outsider = User.objects.create_user(
+            username='delete_outsider',
+            password='testpass123',
+        )
+
+        self.workspace = Workspace.objects.create(
+            name='Delete Workspace',
+            created_by=self.owner,
+        )
+
+        WorkspaceMembership.objects.create(
+            workspace=self.workspace,
+            user=self.owner,
+            role=WorkspaceMembership.Role.OWNER,
+        )
+
+        WorkspaceMembership.objects.create(
+            workspace=self.workspace,
+            user=self.admin,
+            role=WorkspaceMembership.Role.ADMIN,
+        )
+
+        WorkspaceMembership.objects.create(
+            workspace=self.workspace,
+            user=self.member,
+            role=WorkspaceMembership.Role.MEMBER,
+        )
+
+        self.project = Project.objects.create(
+            workspace=self.workspace,
+            name='Website',
+            key='WEB',
+            description='Website project',
+            created_by=self.owner,
+        )
+
+        self.url = reverse(
+            'workspace-project-detail',
+            kwargs={
+                'workspace_id': self.workspace.id,
+                'project_id': self.project.id,
+            },
+        )
+
+    def test_owner_can_delete_project(self):
+        self.client.force_authenticate(user=self.owner)
+
+        response = self.client.delete(self.url)
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_204_NO_CONTENT,
+        )
+
+        self.assertFalse(
+            Project.objects.filter(pk=self.project.pk).exists()
+        )
+
+    def test_admin_can_delete_project(self):
+        self.client.force_authenticate(user=self.admin)
+
+        response = self.client.delete(self.url)
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_204_NO_CONTENT,
+        )
+
+        self.assertFalse(
+            Project.objects.filter(pk=self.project.pk).exists()
+        )
+
+    def test_member_cannot_delete_project(self):
+        self.client.force_authenticate(user=self.member)
+
+        response = self.client.delete(self.url)
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+
+        self.assertTrue(
+            Project.objects.filter(pk=self.project.pk).exists()
+        )
+
+    def test_non_member_cannot_delete_project(self):
+        self.client.force_authenticate(user=self.outsider)
+
+        response = self.client.delete(self.url)
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_404_NOT_FOUND,
+        )
+
+        self.assertTrue(
+            Project.objects.filter(pk=self.project.pk).exists()
+        )
+
+    def test_unauthenticated_user_cannot_delete_project(self):
+        response = self.client.delete(self.url)
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_401_UNAUTHORIZED,
+        )
+
+        self.assertTrue(
+            Project.objects.filter(pk=self.project.pk).exists()
+        )
+
+    def test_cannot_delete_project_from_another_workspace(self):
+        another_workspace = Workspace.objects.create(
+            name='Another Workspace',
+            created_by=self.owner,
+        )
+
+        another_project = Project.objects.create(
+            workspace=another_workspace,
+            name='Another Project',
+            key='APP',
+            description='Another project',
+            created_by=self.owner,
+        )
+
+        self.client.force_authenticate(user=self.owner)
+
+        response = self.client.delete(self.url)
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_204_NO_CONTENT,
+        )
+
+        self.assertTrue(
+            Project.objects.filter(pk=another_project.pk).exists()
+        )

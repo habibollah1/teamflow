@@ -25,7 +25,7 @@ class WorkspaceProjectListView(generics.ListAPIView):
         return Project.objects.filter(workspace=workspace)
 
 
-class WorkspaceProjectDetailView(generics.RetrieveUpdateAPIView):
+class WorkspaceProjectDetailView(generics.RetrieveUpdateDestroyAPIView):
     serializer_class = ProjectListSerializer
     permission_classes = [
         IsAuthenticated,

@@ -1,32 +1,23 @@
 from rest_framework.permissions import SAFE_METHODS, BasePermission
 from rest_framework.exceptions import PermissionDenied
 
-from tasks.models import Task
 from workspaces.models import WorkspaceMembership
 
 
-class IsTaskWorkspaceMember(BasePermission):
-
-    def has_permission(self, request, view):
-        workspace_id = view.kwargs.get('workspace_id')
-
+class BaseTaskWorkspacePermission(BasePermission):
+    def get_membership(self, request, obj):
         return WorkspaceMembership.objects.filter(
-            workspace_id=workspace_id,
+            workspace_id=obj.project.workspace_id,
             user=request.user,
-        ).exists()
+        ).first()
 
 
-class IsTaskWorkspaceUpdate(BasePermission):
+class IsTaskWorkspaceUpdate(BaseTaskWorkspacePermission):
     def has_object_permission(self, request, view, obj):
         if request.method in SAFE_METHODS:
             return True
 
-        workspace_id = obj.project.workspace_id
-
-        membership = WorkspaceMembership.objects.filter(
-                    workspace_id=workspace_id,
-                    user=request.user,
-                ).first()
+        membership = self.get_membership(request, obj)
 
         if membership is None:
             return False
@@ -44,14 +35,10 @@ class IsTaskWorkspaceUpdate(BasePermission):
         return True
 
 
-class IsTaskWorkspaceDelete(BasePermission):
+class IsTaskWorkspaceDelete(BaseTaskWorkspacePermission):
     def has_object_permission(self, request, view, obj):
-        workspace_id = obj.project.workspace_id
 
-        membership = WorkspaceMembership.objects.filter(
-            workspace_id=workspace_id,
-            user=request.user,
-        ).first()
+        membership = self.get_membership(request, obj)
 
         if membership is None:
             return False

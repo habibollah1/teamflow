@@ -1,4 +1,5 @@
 from django.contrib.auth import get_user_model
+from django.urls import reverse
 from rest_framework import status
 from rest_framework.test import APITestCase
 
@@ -935,5 +936,171 @@ class TaskUpdateAPITests(APITestCase):
             {'title': 'Updated by PUT'},
             format='json',
         )
+
+        self.assertEqual(response.status_code, status.HTTP_405_METHOD_NOT_ALLOWED)
+
+
+class TaskDeleteAPITests(APITestCase):
+    def setUp(self):
+        self.owner = User.objects.create_user(username='owner', password='pass')
+        self.admin = User.objects.create_user(username='admin', password='pass')
+        self.member = User.objects.create_user(username='member', password='pass')
+        self.outsider = User.objects.create_user(username='outsider', password='pass')
+
+        self.workspace = Workspace.objects.create(
+            name='Workspace',
+            created_by=self.owner,
+        )
+
+        WorkspaceMembership.objects.create(
+            workspace=self.workspace,
+            user=self.owner,
+            role=WorkspaceMembership.Role.OWNER,
+        )
+        WorkspaceMembership.objects.create(
+            workspace=self.workspace,
+            user=self.admin,
+            role=WorkspaceMembership.Role.ADMIN,
+        )
+        WorkspaceMembership.objects.create(
+            workspace=self.workspace,
+            user=self.member,
+            role=WorkspaceMembership.Role.MEMBER,
+        )
+
+        self.project = Project.objects.create(
+            workspace=self.workspace,
+            name='Project',
+            key='PRJ',
+            created_by=self.owner,
+        )
+
+        self.task = Task.objects.create(
+            project=self.project,
+            title='Test Task',
+            created_by=self.owner,
+        )
+
+        self.url = reverse(
+            'task-detail',
+            kwargs={
+                'workspace_id': self.workspace.id,
+                'project_id': self.project.id,
+                'pk': self.task.id,
+            },
+        )
+
+    def test_owner_can_delete_task(self):
+        self.client.force_authenticate(user=self.owner)
+
+        response = self.client.delete(self.url)
+
+        self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
+        self.assertFalse(Task.objects.filter(pk=self.task.pk).exists())
+
+    def test_admin_can_delete_task(self):
+        self.client.force_authenticate(user=self.admin)
+
+        response = self.client.delete(self.url)
+
+        self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
+        self.assertFalse(Task.objects.filter(pk=self.task.pk).exists())
+
+    def test_member_cannot_delete_task(self):
+        self.client.force_authenticate(user=self.member)
+
+        response = self.client.delete(self.url)
+
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertTrue(Task.objects.filter(pk=self.task.pk).exists())
+
+    def test_outsider_cannot_delete_task(self):
+        self.client.force_authenticate(user=self.outsider)
+
+        response = self.client.delete(self.url)
+
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+        self.assertTrue(Task.objects.filter(pk=self.task.pk).exists())
+
+    def test_anonymous_user_cannot_delete_task(self):
+        response = self.client.delete(self.url)
+
+        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+
+    def test_cannot_delete_task_from_another_project(self):
+        another_project = Project.objects.create(
+            workspace=self.workspace,
+            name='Another Project',
+            key='OTHER',
+            created_by=self.owner,
+        )
+
+        another_task = Task.objects.create(
+            project=another_project,
+            title='Another Task',
+            created_by=self.owner,
+        )
+
+        self.client.force_authenticate(user=self.owner)
+
+        url = reverse(
+            'task-detail',
+            kwargs={
+                'workspace_id': self.workspace.id,
+                'project_id': self.project.id,
+                'pk': another_task.id,
+            },
+        )
+
+        response = self.client.delete(url)
+
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+        self.assertTrue(Task.objects.filter(pk=another_task.pk).exists())
+
+    def test_cannot_delete_task_from_another_workspace(self):
+        another_workspace = Workspace.objects.create(
+            name='Another Workspace',
+            created_by=self.owner,
+        )
+
+        WorkspaceMembership.objects.create(
+            workspace=another_workspace,
+            user=self.owner,
+            role=WorkspaceMembership.Role.OWNER,
+        )
+
+        another_project = Project.objects.create(
+            workspace=another_workspace,
+            name='Another Project',
+            key='OTHER',
+            created_by=self.owner,
+        )
+
+        another_task = Task.objects.create(
+            project=another_project,
+            title='Another Task',
+            created_by=self.owner,
+        )
+
+        self.client.force_authenticate(user=self.owner)
+
+        url = reverse(
+            'task-detail',
+            kwargs={
+                'workspace_id': self.workspace.id,
+                'project_id': self.project.id,
+                'pk': another_task.id,
+            },
+        )
+
+        response = self.client.delete(url)
+
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+        self.assertTrue(Task.objects.filter(pk=another_task.pk).exists())
+
+    def test_put_method_is_not_allowed(self):
+        self.client.force_authenticate(user=self.owner)
+
+        response = self.client.put(self.url, {})
 
         self.assertEqual(response.status_code, status.HTTP_405_METHOD_NOT_ALLOWED)

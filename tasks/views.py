@@ -4,7 +4,7 @@ from rest_framework import generics
 from rest_framework.permissions import IsAuthenticated
 
 from projects.models import Project
-from .permissions import IsTaskWorkspaceUpdate
+from .permissions import IsTaskWorkspaceAccess
 from .models import Task
 from .serializers import TaskCreateSerializer, TaskDetailSerializer, TaskListSerializer, TaskUpdateSerializer
 from workspaces.models import WorkspaceMembership
@@ -26,10 +26,10 @@ class TaskListView(generics.ListAPIView):
         return Task.objects.filter(project=project)
 
 
-class TaskDetailView(generics.RetrieveUpdateAPIView):
-    http_method_names = ['get', 'patch', 'head', 'options']
+class TaskDetailView(generics.RetrieveUpdateDestroyAPIView):
+    http_method_names = ['get', 'patch', 'head', 'options', 'delete']
     serializer_class = TaskDetailSerializer
-    permission_classes = [IsAuthenticated, IsTaskWorkspaceUpdate,]
+    permission_classes = [IsAuthenticated,  IsTaskWorkspaceAccess]
 
     def get_queryset(self):
         project = get_object_or_404(

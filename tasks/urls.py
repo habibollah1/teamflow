@@ -1,6 +1,6 @@
 from django.urls import path
 
-from .views import TaskCreateView, TaskDetailView, TaskListView
+from .views import TaskCreateView, TaskDetailView, TaskListView, TaskStatisticsView
 
 
 urlpatterns = [
@@ -18,5 +18,10 @@ urlpatterns = [
         'workspaces/<int:workspace_id>/projects/<int:project_id>/tasks/create/',
         TaskCreateView.as_view(),
         name='task-create',
-    )
+    ),
+    path(
+        'workspaces/<int:workspace_id>/projects/<int:project_id>/tasks/statistics/',
+        TaskStatisticsView.as_view(),
+        name='task-statistics',
+    ),
 ]

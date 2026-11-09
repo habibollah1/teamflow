@@ -2,6 +2,8 @@ from django.contrib.auth import get_user_model
 from django.urls import reverse
 from rest_framework import status
 from rest_framework.test import APITestCase
+from datetime import timedelta
+from django.utils import timezone
 
 from workspaces.models import Workspace, WorkspaceMembership
 from projects.models import Project
@@ -1417,3 +1419,234 @@ class TaskDeleteAPITests(APITestCase):
         response = self.client.put(self.url, {})
 
         self.assertEqual(response.status_code, status.HTTP_405_METHOD_NOT_ALLOWED)
+
+
+User = get_user_model()
+
+class TaskStatisticsAPITests(APITestCase):
+
+    def setUp(self):
+        self.owner = User.objects.create_user(
+            username='owner',
+            password='testpass123',
+        )
+
+        self.admin = User.objects.create_user(
+            username='admin',
+            password='testpass123',
+        )
+
+        self.member = User.objects.create_user(
+            username='member',
+            password='testpass123',
+        )
+
+        self.outsider = User.objects.create_user(
+            username='outsider',
+            password='testpass123',
+        )
+
+        self.workspace = Workspace.objects.create(
+            name='Test Workspace',
+            created_by=self.owner,
+        )
+
+        WorkspaceMembership.objects.create(
+            workspace=self.workspace,
+            user=self.owner,
+            role=WorkspaceMembership.Role.OWNER,
+        )
+
+        WorkspaceMembership.objects.create(
+            workspace=self.workspace,
+            user=self.admin,
+            role=WorkspaceMembership.Role.ADMIN,
+        )
+
+        WorkspaceMembership.objects.create(
+            workspace=self.workspace,
+            user=self.member,
+            role=WorkspaceMembership.Role.MEMBER,
+        )
+
+        self.project = Project.objects.create(
+            workspace=self.workspace,
+            name='Test Project',
+            key='TEST',
+            created_by=self.owner,
+        )
+
+        self.other_workspace = Workspace.objects.create(
+            name='Other Workspace',
+            created_by=self.outsider,
+        )
+
+        WorkspaceMembership.objects.create(
+            workspace=self.other_workspace,
+            user=self.outsider,
+            role=WorkspaceMembership.Role.OWNER,
+        )
+
+        self.other_project = Project.objects.create(
+            workspace=self.other_workspace,
+            name='Other Project',
+            key='OTHER',
+            created_by=self.outsider,
+        )
+
+        self.url = (
+            f'/api/workspaces/{self.workspace.id}/'
+            f'projects/{self.project.id}/tasks/statistics/'
+        )
+
+    def create_task(
+        self,
+        title,
+        status_value,
+        due_date=None,
+    ):
+        return Task.objects.create(
+            project=self.project,
+            title=title,
+            status=status_value,
+            created_by=self.owner,
+            due_date=due_date,
+        )
+
+    def test_member_can_view_task_statistics(self):
+        self.client.force_authenticate(user=self.member)
+
+        response = self.client.get(self.url)
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+
+    def test_owner_can_view_task_statistics(self):
+        self.client.force_authenticate(user=self.owner)
+
+        response = self.client.get(self.url)
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+
+    def test_admin_can_view_task_statistics(self):
+        self.client.force_authenticate(user=self.admin)
+
+        response = self.client.get(self.url)
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+
+    def test_outsider_cannot_view_task_statistics(self):
+        self.client.force_authenticate(user=self.outsider)
+
+        response = self.client.get(self.url)
+
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_anonymous_user_cannot_view_task_statistics(self):
+        response = self.client.get(self.url)
+
+        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+
+    def test_task_statistics_counts_are_correct(self):
+        self.client.force_authenticate(user=self.owner)
+
+        self.create_task('Task 1', Task.Status.TODO)
+        self.create_task('Task 2', Task.Status.TODO)
+        self.create_task('Task 3', Task.Status.IN_PROGRESS)
+        self.create_task('Task 4', Task.Status.REVIEW)
+        self.create_task('Task 5', Task.Status.DONE)
+
+        response = self.client.get(self.url)
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+
+        self.assertEqual(response.data['total_tasks'], 5)
+        self.assertEqual(response.data['todo'], 2)
+        self.assertEqual(response.data['in_progress'], 1)
+        self.assertEqual(response.data['review'], 1)
+        self.assertEqual(response.data['done'], 1)
+        self.assertEqual(response.data['overdue'], 0)
+
+    def test_overdue_tasks_are_counted_correctly(self):
+        self.client.force_authenticate(user=self.owner)
+
+        past_date = timezone.now() - timedelta(days=2)
+
+        self.create_task(
+            'Overdue Task',
+            Task.Status.IN_PROGRESS,
+            due_date=past_date,
+        )
+
+        self.create_task(
+            'Future Task',
+            Task.Status.TODO,
+            due_date=timezone.now() + timedelta(days=2),
+        )
+
+        response = self.client.get(self.url)
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data['overdue'], 1)
+
+    def test_done_task_is_not_counted_as_overdue(self):
+        self.client.force_authenticate(user=self.owner)
+
+        past_date = timezone.now() - timedelta(days=2)
+
+        self.create_task(
+            'Completed Task',
+            Task.Status.DONE,
+            due_date=past_date,
+        )
+
+        response = self.client.get(self.url)
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data['overdue'], 0)
+
+    def test_task_without_due_date_is_not_counted_as_overdue(self):
+        self.client.force_authenticate(user=self.owner)
+
+        self.create_task(
+            'No Due Date Task',
+            Task.Status.IN_PROGRESS,
+        )
+
+        response = self.client.get(self.url)
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data['overdue'], 0)
+
+    def test_statistics_only_include_tasks_from_requested_project(self):
+        self.client.force_authenticate(user=self.owner)
+
+        self.create_task(
+            'Project Task',
+            Task.Status.TODO,
+        )
+
+        Task.objects.create(
+            project=self.other_project,
+            title='Other Project Task',
+            status=Task.Status.DONE,
+            created_by=self.outsider,
+        )
+
+        response = self.client.get(self.url)
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data['total_tasks'], 1)
+        self.assertEqual(response.data['todo'], 1)
+        self.assertEqual(response.data['done'], 0)
+
+    def test_statistics_for_nonexistent_project_returns_404(self):
+        self.client.force_authenticate(user=self.owner)
+
+        url = (
+            f'/api/workspaces/{self.workspace.id}/'
+            f'projects/99999/tasks/statistics/'
+        )
+
+        response = self.client.get(url)
+
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)

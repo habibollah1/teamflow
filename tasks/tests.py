@@ -14,23 +14,24 @@ User = get_user_model()
 class TaskListAPITests(APITestCase):
     def setUp(self):
         self.owner = User.objects.create_user(
-            username='task_owner',
-            password='TestPassword123!',
+            username='owner',
+            password='pass',
         )
-
         self.member = User.objects.create_user(
-            username='task_member',
-            password='TestPassword123!',
+            username='member',
+            password='pass',
         )
-
         self.outsider = User.objects.create_user(
-            username='task_outsider',
-            password='TestPassword123!',
+            username='outsider',
+            password='pass',
+        )
+        self.assignee = User.objects.create_user(
+            username='assignee',
+            password='pass',
         )
 
         self.workspace = Workspace.objects.create(
-            name='Test Workspace',
-            description='Workspace for task tests',
+            name='Workspace',
             created_by=self.owner,
         )
 
@@ -39,30 +40,62 @@ class TaskListAPITests(APITestCase):
             user=self.owner,
             role=WorkspaceMembership.Role.OWNER,
         )
-
         WorkspaceMembership.objects.create(
             workspace=self.workspace,
             user=self.member,
             role=WorkspaceMembership.Role.MEMBER,
         )
+        WorkspaceMembership.objects.create(
+            workspace=self.workspace,
+            user=self.assignee,
+            role=WorkspaceMembership.Role.MEMBER,
+        )
 
         self.project = Project.objects.create(
             workspace=self.workspace,
-            name='Website',
-            key='WEB',
-            description='Website project',
+            name='Project',
+            key='PRJ',
+            created_by=self.owner,
+        )
+
+        self.another_project = Project.objects.create(
+            workspace=self.workspace,
+            name='Another Project',
+            key='OTHER',
             created_by=self.owner,
         )
 
         self.task = Task.objects.create(
             project=self.project,
-            title='Build homepage',
+            title='Login issue',
+            description='Login page has an error',
+            status=Task.Status.TODO,
+            priority=Task.Priority.HIGH,
+            assigned_to=self.assignee,
             created_by=self.owner,
         )
 
-        self.url = (
-            f'/api/workspaces/{self.workspace.id}/'
-            f'projects/{self.project.id}/tasks/'
+        self.another_task = Task.objects.create(
+            project=self.project,
+            title='Dashboard feature',
+            description='Create dashboard',
+            status=Task.Status.IN_PROGRESS,
+            priority=Task.Priority.MEDIUM,
+            created_by=self.owner,
+        )
+
+        self.other_project_task = Task.objects.create(
+            project=self.another_project,
+            title='Other project task',
+            created_by=self.owner,
+        )
+
+        self.url = reverse(
+            'task-list',
+            kwargs={
+                'workspace_id': self.workspace.id,
+                'project_id': self.project.id,
+            },
         )
 
     def test_workspace_member_can_list_tasks(self):
@@ -71,8 +104,11 @@ class TaskListAPITests(APITestCase):
         response = self.client.get(self.url)
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertEqual(len(response.data), 1)
-        self.assertEqual(response.data[0]['id'], self.task.id)
+        self.assertEqual(response.data['count'], 2)
+        self.assertEqual(
+            response.data['results'][0]['id'],
+            self.task.id,
+        )
 
     def test_workspace_owner_can_list_tasks(self):
         self.client.force_authenticate(user=self.owner)
@@ -80,72 +116,233 @@ class TaskListAPITests(APITestCase):
         response = self.client.get(self.url)
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertEqual(len(response.data), 1)
+        self.assertEqual(response.data['count'], 2)
 
-    def test_non_member_cannot_list_workspace_tasks(self):
+    def test_outsider_cannot_list_tasks(self):
         self.client.force_authenticate(user=self.outsider)
 
         response = self.client.get(self.url)
 
-        self.assertEqual(
-            response.status_code,
-            status.HTTP_404_NOT_FOUND,
-        )
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
 
-    def test_unauthenticated_user_cannot_list_tasks(self):
+    def test_anonymous_user_cannot_list_tasks(self):
         response = self.client.get(self.url)
 
-        self.assertEqual(
-            response.status_code,
-            status.HTTP_401_UNAUTHORIZED,
-        )
+        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
 
     def test_list_contains_only_tasks_of_requested_project(self):
-        another_project = Project.objects.create(
-            workspace=self.workspace,
-            name='Mobile App',
-            key='MOB',
-            description='Mobile application project',
+        self.client.force_authenticate(user=self.owner)
+
+        response = self.client.get(self.url)
+
+        task_ids = [
+            item['id']
+            for item in response.data['results']
+        ]
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data['count'], 2)
+        self.assertNotIn(self.other_project_task.id, task_ids)
+
+    def test_wrong_workspace_returns_404(self):
+        another_workspace = Workspace.objects.create(
+            name='Another Workspace',
             created_by=self.owner,
         )
 
-        another_task = Task.objects.create(
-            project=another_project,
-            title='Build mobile app',
-            created_by=self.owner,
+        self.client.force_authenticate(user=self.owner)
+
+        url = reverse(
+            'task-list',
+            kwargs={
+                'workspace_id': another_workspace.id,
+                'project_id': self.project.id,
+            },
         )
 
+        response = self.client.get(url)
+
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+    # Filtering tests
+
+    def test_filter_by_status(self):
+        self.client.force_authenticate(user=self.owner)
+
+        response = self.client.get(
+            self.url,
+            {'status': Task.Status.TODO},
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data['count'], 1)
+        self.assertEqual(
+            response.data['results'][0]['id'],
+            self.task.id,
+        )
+
+    def test_filter_by_priority(self):
+        self.client.force_authenticate(user=self.owner)
+
+        response = self.client.get(
+            self.url,
+            {'priority': Task.Priority.HIGH},
+        )
+
+        self.assertEqual(response.data['count'], 1)
+        self.assertEqual(
+            response.data['results'][0]['id'],
+            self.task.id,
+        )
+
+    def test_filter_by_assigned_to(self):
+        self.client.force_authenticate(user=self.owner)
+
+        response = self.client.get(
+            self.url,
+            {'assigned_to': self.assignee.id},
+        )
+
+        self.assertEqual(response.data['count'], 1)
+        self.assertEqual(
+            response.data['results'][0]['id'],
+            self.task.id,
+        )
+
+    # Search tests
+
+    def test_search_by_title(self):
+        self.client.force_authenticate(user=self.owner)
+
+        response = self.client.get(
+            self.url,
+            {'search': 'Login'},
+        )
+
+        self.assertEqual(response.data['count'], 1)
+        self.assertEqual(
+            response.data['results'][0]['id'],
+            self.task.id,
+        )
+
+    def test_search_by_description(self):
+        self.client.force_authenticate(user=self.owner)
+
+        response = self.client.get(
+            self.url,
+            {'search': 'dashboard'},
+        )
+
+        self.assertEqual(response.data['count'], 1)
+        self.assertEqual(
+            response.data['results'][0]['id'],
+            self.another_task.id,
+        )
+
+    def test_combined_filters_and_search(self):
+        self.client.force_authenticate(user=self.owner)
+
+        response = self.client.get(
+            self.url,
+            {
+                'status': Task.Status.TODO,
+                'priority': Task.Priority.HIGH,
+                'search': 'Login',
+            },
+        )
+
+        self.assertEqual(response.data['count'], 1)
+        self.assertEqual(
+            response.data['results'][0]['id'],
+            self.task.id,
+        )
+
+    # Pagination tests
+
+    def test_paginated_response_structure(self):
         self.client.force_authenticate(user=self.owner)
 
         response = self.client.get(self.url)
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertEqual(len(response.data), 1)
-        self.assertEqual(response.data[0]['id'], self.task.id)
-        self.assertNotEqual(response.data[0]['id'], another_task.id)
+        self.assertIn('count', response.data)
+        self.assertIn('next', response.data)
+        self.assertIn('previous', response.data)
+        self.assertIn('results', response.data)
 
-    def test_project_from_another_workspace_returns_404(self):
-        another_workspace = Workspace.objects.create(
-            name='Another Workspace',
-            description='Another workspace',
-            created_by=self.owner,
-        )
-
-        another_project = Project.objects.create(
-            workspace=another_workspace,
-            name='Another Project',
-            key='OTH',
-            created_by=self.owner,
-        )
-
+    def test_default_page_size_is_20(self):
         self.client.force_authenticate(user=self.owner)
 
-        wrong_url = (
-            f'/api/workspaces/{self.workspace.id}/'
-            f'projects/{another_project.id}/tasks/'
+        for i in range(25):
+            Task.objects.create(
+                project=self.project,
+                title=f'Task {i}',
+                created_by=self.owner,
+            )
+
+        response = self.client.get(self.url)
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(response.data['results']), 20)
+        self.assertEqual(response.data['count'], 27)
+
+    def test_second_page_returns_remaining_tasks(self):
+        self.client.force_authenticate(user=self.owner)
+
+        for i in range(25):
+            Task.objects.create(
+                project=self.project,
+                title=f'Task {i}',
+                created_by=self.owner,
+            )
+
+        response = self.client.get(self.url, {'page': 2})
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(response.data['results']), 7)
+
+    def test_custom_page_size(self):
+        self.client.force_authenticate(user=self.owner)
+
+        for i in range(10):
+            Task.objects.create(
+                project=self.project,
+                title=f'Task {i}',
+                created_by=self.owner,
+            )
+
+        response = self.client.get(
+            self.url,
+            {'page_size': 5},
         )
 
-        response = self.client.get(wrong_url)
+        self.assertEqual(len(response.data['results']), 5)
+
+    def test_page_size_is_limited_to_100(self):
+        self.client.force_authenticate(user=self.owner)
+
+        for i in range(105):
+            Task.objects.create(
+                project=self.project,
+                title=f'Task {i}',
+                created_by=self.owner,
+            )
+
+        response = self.client.get(
+            self.url,
+            {'page_size': 200},
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(response.data['results']), 100)
+
+    def test_invalid_page_returns_404(self):
+        self.client.force_authenticate(user=self.owner)
+
+        response = self.client.get(
+            self.url,
+            {'page': 999},
+        )
 
         self.assertEqual(
             response.status_code,

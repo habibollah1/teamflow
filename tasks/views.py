@@ -6,6 +6,7 @@ from django_filters.rest_framework import DjangoFilterBackend
 from rest_framework.filters import SearchFilter
 
 from projects.models import Project
+from .paginatoins import TaskPagination
 from .permissions import IsTaskWorkspaceAccess
 from .models import Task
 from .serializers import TaskCreateSerializer, TaskDetailSerializer, TaskListSerializer, TaskUpdateSerializer
@@ -15,6 +16,7 @@ from workspaces.models import WorkspaceMembership
 class TaskListView(generics.ListAPIView):
     serializer_class = TaskListSerializer
     permission_classes = [IsAuthenticated]
+    pagination_class = TaskPagination
 
     filter_backends = [DjangoFilterBackend, SearchFilter]
 
@@ -47,7 +49,7 @@ class TaskDetailView(generics.RetrieveUpdateDestroyAPIView):
             pk=self.kwargs['project_id'],
             workspace_id=self.kwargs['workspace_id'],
         )
-        return Task.objects.filter(project=project)
+        return Task.objects.filter(project=project).order_by('id')
 
     def get_serializer_class(self):
             if self.request.method == 'PATCH':

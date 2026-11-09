@@ -2,7 +2,6 @@
 from rest_framework import serializers
 
 from workspaces.models import WorkspaceMembership
-
 from .models import Task
 
 
@@ -61,6 +60,69 @@ class TaskCreateSerializer(serializers.ModelSerializer):
             return value
 
         workspace = self.context['workspace']
+
+        if not WorkspaceMembership.objects.filter(
+            workspace=workspace,
+            user=value,
+        ).exists():
+            raise serializers.ValidationError(
+                'Assigned user must be a member of this workspace.'
+            )
+
+        return value
+
+
+class TaskUpdateSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = Task
+
+        fields = [
+            'id',
+            'project',
+            'title',
+            'description',
+            'status',
+            'priority',
+            'assigned_to',
+            'created_by',
+            'due_date',
+            'created_at',
+            'updated_at',
+        ]
+
+        read_only_fields = [
+            'id',
+            'project',
+            'created_by',
+            'created_at',
+            'updated_at',
+        ]
+
+    def validate_assigned_to(self, value):
+        request = self.context['request']
+        workspace = self.context['workspace']
+
+        membership = WorkspaceMembership.objects.filter(
+            workspace=workspace,
+            user=request.user,
+        ).first()
+
+        if membership is None:
+            raise serializers.ValidationError(
+                'You are not a member of this workspace.'
+            )
+
+        if membership.role not in [
+            WorkspaceMembership.Role.OWNER,
+            WorkspaceMembership.Role.ADMIN,
+        ]:
+            raise serializers.ValidationError(
+                'Members cannot change the assigned user.'
+            )
+
+        if value is None:
+            return value
 
         if not WorkspaceMembership.objects.filter(
             workspace=workspace,

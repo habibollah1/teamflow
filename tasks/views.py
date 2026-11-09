@@ -4,8 +4,9 @@ from rest_framework import generics
 from rest_framework.permissions import IsAuthenticated
 
 from projects.models import Project
+from .permissions import IsTaskWorkspaceUpdate
 from .models import Task
-from .serializers import TaskCreateSerializer, TaskDetailSerializer, TaskListSerializer
+from .serializers import TaskCreateSerializer, TaskDetailSerializer, TaskListSerializer, TaskUpdateSerializer
 from workspaces.models import WorkspaceMembership
 
 
@@ -25,9 +26,10 @@ class TaskListView(generics.ListAPIView):
         return Task.objects.filter(project=project)
 
 
-class TaskDetailView(generics.RetrieveAPIView):
+class TaskDetailView(generics.RetrieveUpdateAPIView):
+    http_method_names = ['get', 'patch', 'head', 'options']
     serializer_class = TaskDetailSerializer
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticated, IsTaskWorkspaceUpdate,]
 
     def get_queryset(self):
         project = get_object_or_404(
@@ -37,8 +39,26 @@ class TaskDetailView(generics.RetrieveAPIView):
             pk=self.kwargs['project_id'],
             workspace_id=self.kwargs['workspace_id'],
         )
-
         return Task.objects.filter(project=project)
+
+    def get_serializer_class(self):
+            if self.request.method == 'PATCH':
+                return TaskUpdateSerializer
+
+            return TaskDetailSerializer
+
+    def get_serializer_context(self):
+        context = super().get_serializer_context()
+
+        membership = get_object_or_404(
+            WorkspaceMembership.objects.select_related('workspace'),
+            workspace_id=self.kwargs['workspace_id'],
+            user=self.request.user,
+        )
+
+        context['workspace'] = membership.workspace
+
+        return context
 
 
 class TaskCreateView(generics.CreateAPIView):

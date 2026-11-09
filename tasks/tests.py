@@ -638,3 +638,302 @@ class TaskCreateAPITests(APITestCase):
 
         self.assertEqual(task.status, Task.Status.TODO)
         self.assertEqual(task.priority, Task.Priority.MEDIUM)
+
+
+class TaskUpdateAPITests(APITestCase):
+
+    def setUp(self):
+        self.owner = User.objects.create_user(
+            username='owner',
+            password='testpass123',
+        )
+        self.admin = User.objects.create_user(
+            username='admin',
+            password='testpass123',
+        )
+        self.member = User.objects.create_user(
+            username='member',
+            password='testpass123',
+        )
+        self.other_member = User.objects.create_user(
+            username='other_member',
+            password='testpass123',
+        )
+        self.outsider = User.objects.create_user(
+            username='outsider',
+            password='testpass123',
+        )
+
+        self.workspace = Workspace.objects.create(
+            name='Test Workspace',
+            created_by=self.owner,
+        )
+
+        WorkspaceMembership.objects.create(
+            workspace=self.workspace,
+            user=self.owner,
+            role=WorkspaceMembership.Role.OWNER,
+        )
+        WorkspaceMembership.objects.create(
+            workspace=self.workspace,
+            user=self.admin,
+            role=WorkspaceMembership.Role.ADMIN,
+        )
+        WorkspaceMembership.objects.create(
+            workspace=self.workspace,
+            user=self.member,
+            role=WorkspaceMembership.Role.MEMBER,
+        )
+        WorkspaceMembership.objects.create(
+            workspace=self.workspace,
+            user=self.other_member,
+            role=WorkspaceMembership.Role.MEMBER,
+        )
+
+        self.project = Project.objects.create(
+            workspace=self.workspace,
+            name='Test Project',
+            key='TEST',
+            created_by=self.owner,
+        )
+
+        self.task = Task.objects.create(
+            project=self.project,
+            title='Original Task',
+            created_by=self.owner,
+            assigned_to=self.member,
+        )
+
+        self.url = (
+            f'/api/workspaces/{self.workspace.id}/'
+            f'projects/{self.project.id}/tasks/{self.task.id}/'
+        )
+
+    def test_owner_can_update_task(self):
+        self.client.force_authenticate(user=self.owner)
+
+        response = self.client.patch(
+            self.url,
+            {'title': 'Updated by Owner'},
+            format='json',
+        )
+
+        self.task.refresh_from_db()
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(self.task.title, 'Updated by Owner')
+
+    def test_admin_can_update_task(self):
+        self.client.force_authenticate(user=self.admin)
+
+        response = self.client.patch(
+            self.url,
+            {'title': 'Updated by Admin'},
+            format='json',
+        )
+
+        self.task.refresh_from_db()
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(self.task.title, 'Updated by Admin')
+
+    def test_member_can_update_own_assigned_task(self):
+        self.client.force_authenticate(user=self.member)
+
+        response = self.client.patch(
+            self.url,
+            {'title': 'Updated by Member'},
+            format='json',
+        )
+
+        self.task.refresh_from_db()
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(self.task.title, 'Updated by Member')
+
+    def test_member_cannot_update_task_assigned_to_other_user(self):
+        self.task.assigned_to = self.other_member
+        self.task.save()
+
+        self.client.force_authenticate(user=self.member)
+
+        response = self.client.patch(
+            self.url,
+            {'title': 'Unauthorized Update'},
+            format='json',
+        )
+
+        self.task.refresh_from_db()
+
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertEqual(self.task.title, 'Original Task')
+
+    def test_member_cannot_change_assigned_to(self):
+        self.client.force_authenticate(user=self.member)
+
+        response = self.client.patch(
+            self.url,
+            {'assigned_to': self.other_member.id},
+            format='json',
+        )
+
+        self.task.refresh_from_db()
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(self.task.assigned_to, self.member)
+
+    def test_member_cannot_remove_assigned_to(self):
+        self.client.force_authenticate(user=self.member)
+
+        response = self.client.patch(
+            self.url,
+            {'assigned_to': None},
+            format='json',
+        )
+
+        self.task.refresh_from_db()
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(self.task.assigned_to, self.member)
+
+    def test_owner_can_assign_task_to_workspace_member(self):
+        self.client.force_authenticate(user=self.owner)
+
+        response = self.client.patch(
+            self.url,
+            {'assigned_to': self.other_member.id},
+            format='json',
+        )
+
+        self.task.refresh_from_db()
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(self.task.assigned_to, self.other_member)
+
+    def test_owner_can_unassign_task(self):
+        self.client.force_authenticate(user=self.owner)
+
+        response = self.client.patch(
+            self.url,
+            {'assigned_to': None},
+            format='json',
+        )
+
+        self.task.refresh_from_db()
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertIsNone(self.task.assigned_to)
+
+    def test_owner_cannot_assign_task_to_non_workspace_member(self):
+        self.client.force_authenticate(user=self.owner)
+
+        response = self.client.patch(
+            self.url,
+            {'assigned_to': self.outsider.id},
+            format='json',
+        )
+
+        self.task.refresh_from_db()
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(self.task.assigned_to, self.member)
+
+    def test_outsider_cannot_update_task(self):
+        self.client.force_authenticate(user=self.outsider)
+
+        response = self.client.patch(
+            self.url,
+            {'title': 'Unauthorized Update'},
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_anonymous_user_cannot_update_task(self):
+        response = self.client.patch(
+            self.url,
+            {'title': 'Unauthorized Update'},
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+
+    def test_task_from_another_project_cannot_be_updated(self):
+        another_project = Project.objects.create(
+            workspace=self.workspace,
+            name='Another Project',
+            key='OTHER',
+            created_by=self.owner,
+        )
+
+        another_task = Task.objects.create(
+            project=another_project,
+            title='Another Task',
+            created_by=self.owner,
+        )
+
+        wrong_url = (
+            f'/api/workspaces/{self.workspace.id}/'
+            f'projects/{self.project.id}/tasks/{another_task.id}/'
+        )
+
+        self.client.force_authenticate(user=self.owner)
+
+        response = self.client.patch(
+            wrong_url,
+            {'title': 'Unauthorized Update'},
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_task_from_another_workspace_cannot_be_updated(self):
+        another_workspace = Workspace.objects.create(
+            name='Another Workspace',
+            created_by=self.outsider,
+        )
+
+        WorkspaceMembership.objects.create(
+            workspace=another_workspace,
+            user=self.outsider,
+            role=WorkspaceMembership.Role.OWNER,
+        )
+
+        another_project = Project.objects.create(
+            workspace=another_workspace,
+            name='Another Project',
+            key='OTHER',
+            created_by=self.outsider,
+        )
+
+        another_task = Task.objects.create(
+            project=another_project,
+            title='Another Task',
+            created_by=self.outsider,
+        )
+
+        wrong_url = (
+            f'/api/workspaces/{self.workspace.id}/'
+            f'projects/{self.project.id}/tasks/{another_task.id}/'
+        )
+
+        self.client.force_authenticate(user=self.owner)
+
+        response = self.client.patch(
+            wrong_url,
+            {'title': 'Unauthorized Update'},
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_put_method_is_not_allowed(self):
+        self.client.force_authenticate(user=self.owner)
+
+        response = self.client.put(
+            self.url,
+            {'title': 'Updated by PUT'},
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_405_METHOD_NOT_ALLOWED)

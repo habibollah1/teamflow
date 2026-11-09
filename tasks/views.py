@@ -2,6 +2,8 @@ from rest_framework.exceptions import PermissionDenied
 from django.shortcuts import get_object_or_404
 from rest_framework import generics
 from rest_framework.permissions import IsAuthenticated
+from django_filters.rest_framework import DjangoFilterBackend
+from rest_framework.filters import SearchFilter
 
 from projects.models import Project
 from .permissions import IsTaskWorkspaceAccess
@@ -13,6 +15,12 @@ from workspaces.models import WorkspaceMembership
 class TaskListView(generics.ListAPIView):
     serializer_class = TaskListSerializer
     permission_classes = [IsAuthenticated]
+
+    filter_backends = [DjangoFilterBackend, SearchFilter]
+
+    filterset_fields = ['status', 'priority', 'assigned_to']
+
+    search_fields = ['title', 'description']
 
     def get_queryset(self):
         project = get_object_or_404(

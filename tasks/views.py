@@ -3,7 +3,7 @@ from django.shortcuts import get_object_or_404
 from rest_framework import generics
 from rest_framework.permissions import IsAuthenticated
 from django_filters.rest_framework import DjangoFilterBackend
-from rest_framework.filters import SearchFilter
+from rest_framework.filters import SearchFilter, OrderingFilter
 
 from projects.models import Project
 from .paginatoins import TaskPagination
@@ -18,11 +18,13 @@ class TaskListView(generics.ListAPIView):
     permission_classes = [IsAuthenticated]
     pagination_class = TaskPagination
 
-    filter_backends = [DjangoFilterBackend, SearchFilter]
+    filter_backends = [DjangoFilterBackend, SearchFilter, OrderingFilter,]
 
     filterset_fields = ['status', 'priority', 'assigned_to']
 
     search_fields = ['title', 'description']
+
+    ordering_fields = ['created_at', 'due_date', 'title']
 
     def get_queryset(self):
         project = get_object_or_404(

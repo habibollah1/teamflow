@@ -348,6 +348,122 @@ class TaskListAPITests(APITestCase):
             response.status_code,
             status.HTTP_404_NOT_FOUND,
         )
+    def test_ordering_by_created_at_ascending(self):
+        self.client.force_authenticate(user=self.member)
+
+        response = self.client.get(
+            self.url,
+            {'ordering': 'created_at'}
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+
+        results = response.data['results']
+        created_dates = [task['created_at'] for task in results]
+
+        self.assertEqual(created_dates, sorted(created_dates))
+
+
+    def test_ordering_by_created_at_descending(self):
+        self.client.force_authenticate(user=self.member)
+
+        response = self.client.get(
+            self.url,
+            {'ordering': '-created_at'}
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+
+        results = response.data['results']
+        created_dates = [task['created_at'] for task in results]
+
+        self.assertEqual(created_dates, sorted(created_dates, reverse=True))
+
+
+    def test_ordering_by_title_ascending(self):
+        self.client.force_authenticate(user=self.member)
+
+        response = self.client.get(
+            self.url,
+            {'ordering': 'title'}
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+
+        titles = [task['title'] for task in response.data['results']]
+
+        self.assertEqual(titles, sorted(titles))
+
+
+    def test_ordering_by_title_descending(self):
+        self.client.force_authenticate(user=self.member)
+
+        response = self.client.get(
+            self.url,
+            {'ordering': '-title'}
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+
+        titles = [task['title'] for task in response.data['results']]
+
+        self.assertEqual(titles, sorted(titles, reverse=True))
+
+
+    def test_ordering_by_due_date(self):
+        self.client.force_authenticate(user=self.member)
+
+        response = self.client.get(
+            self.url,
+            {'ordering': 'due_date'}
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+
+        due_dates = [task['due_date'] for task in response.data['results']]
+
+        expected = sorted(
+            due_dates,
+            key=lambda value: (value is None, value or '')
+        )
+
+        self.assertEqual(due_dates, expected)
+
+
+    def test_ordering_with_filter_and_search(self):
+        self.client.force_authenticate(user=self.member)
+
+        response = self.client.get(
+            self.url,
+            {
+                'status': 'TODO',
+                'search': 'login',
+                'ordering': '-created_at',
+            }
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+
+        results = response.data['results']
+
+        self.assertTrue(
+            all(task['status'] == 'TODO' for task in results)
+        )
+
+        self.assertTrue(
+            all(
+                'login' in task['title'].lower()
+                or 'login' in (task.get('description') or '').lower()
+                for task in results
+            )
+        )
+
+        created_dates = [task['created_at'] for task in results]
+
+        self.assertEqual(
+            created_dates,
+            sorted(created_dates, reverse=True)
+        )
 
 
 class TaskDetailAPITests(APITestCase):

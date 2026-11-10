@@ -1,7 +1,13 @@
 from django.urls import path
 
-from .views import TaskCreateView, TaskDetailView, TaskListView, TaskStatisticsView
-
+from .views import (
+    CommentDetailView,
+    CommentListCreateView,
+    TaskCreateView,
+    TaskDetailView,
+    TaskListView,
+    TaskStatisticsView
+)
 
 urlpatterns = [
     path(
@@ -23,5 +29,16 @@ urlpatterns = [
         'workspaces/<int:workspace_id>/projects/<int:project_id>/tasks/statistics/',
         TaskStatisticsView.as_view(),
         name='task-statistics',
+    ),
+    path(
+        'workspaces/<int:workspace_id>/projects/<int:project_id>/tasks/<int:task_id>/comments/',
+        CommentListCreateView.as_view(),
+        name='comment-list-create',
+    ),
+
+    path(
+        'workspaces/<int:workspace_id>/projects/<int:project_id>/tasks/<int:task_id>/comments/<int:pk>/',
+        CommentDetailView.as_view(),
+        name='comment-detail',
     ),
 ]

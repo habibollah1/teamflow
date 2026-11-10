@@ -2,7 +2,7 @@
 from rest_framework import serializers
 
 from workspaces.models import WorkspaceMembership
-from .models import Task
+from .models import Comment, Task
 
 
 class TaskListSerializer(serializers.ModelSerializer):
@@ -132,4 +132,30 @@ class TaskUpdateSerializer(serializers.ModelSerializer):
                 'Assigned user must be a member of this workspace.'
             )
 
+        return value
+
+
+class CommentSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Comment
+        fields = [
+            'id',
+            'task',
+            'user',
+            'content',
+            'created_at',
+            'updated_at',
+        ]
+        read_only_fields = ['id', 'task', 'user', 'created_at', 'updated_at']
+
+
+class WriteCommentSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Comment
+        fields = ['content',]
+
+    def validate_content(self, value):
+        value = value.strip()
+        if value == '':
+            raise serializers.ValidationError('Comment text cannot be empty.')
         return value

@@ -10,10 +10,10 @@ from rest_framework.views import APIView
 from rest_framework.response import Response
 
 from projects.models import Project
-from .paginatoins import TaskPagination
-from .permissions import IsTaskWorkspaceAccess
-from .models import Task
-from .serializers import TaskCreateSerializer, TaskDetailSerializer, TaskListSerializer, TaskUpdateSerializer
+from .paginations import TaskPagination
+from .permissions import IsCommentAccessPermissions, IsTaskWorkspaceAccess
+from .models import Comment, Task
+from .serializers import CommentSerializer, TaskCreateSerializer, TaskDetailSerializer, TaskListSerializer, TaskUpdateSerializer, WriteCommentSerializer
 from workspaces.models import WorkspaceMembership
 
 
@@ -164,3 +164,52 @@ class TaskCreateView(generics.CreateAPIView):
             project=self.get_project(),
             created_by=self.request.user,
         )
+
+
+class CommentListCreateView(generics.ListCreateAPIView):
+    serializer_class = CommentSerializer
+    permission_classes = [IsAuthenticated]
+
+    def get_task(self):
+        return get_object_or_404(
+            Task.objects.select_related('project__workspace').filter(
+                pk=self.kwargs['task_id'],
+                project__workspace__memberships__user=self.request.user,
+                project_id=self.kwargs['project_id'],
+                project__workspace_id=self.kwargs['workspace_id'],
+            ))
+
+    def get_queryset(self):
+        task = self.get_task()
+
+        return Comment.objects.filter(task=task)
+
+    def get_serializer_class(self):
+        if self.request.method == "POST":
+            return WriteCommentSerializer
+        return CommentSerializer
+
+    def perform_create(self, serializer):
+        serializer.save(
+            task=self.get_task(),
+            user=self.request.user,
+        )
+
+
+class CommentDetailView(generics.RetrieveUpdateDestroyAPIView):
+    http_method_names = ['head', 'get', 'options', 'patch', 'delete']
+    serializer_class = CommentSerializer
+    permission_classes = [IsAuthenticated, IsCommentAccessPermissions]
+
+    def get_queryset(self):
+        return Comment.objects.filter(
+            task_id=self.kwargs['task_id'],
+            task__project_id=self.kwargs['project_id'],
+            task__project__workspace_id=self.kwargs['workspace_id'],
+            task__project__workspace__memberships__user=self.request.user,
+        )
+
+    def get_serializer_class(self):
+        if self.request.method == "PATCH":
+            return WriteCommentSerializer
+        return CommentSerializer

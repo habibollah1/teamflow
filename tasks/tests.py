@@ -4,10 +4,11 @@ from rest_framework import status
 from rest_framework.test import APITestCase
 from datetime import timedelta
 from django.utils import timezone
+from rest_framework_simplejwt.tokens import RefreshToken
 
 from workspaces.models import Workspace, WorkspaceMembership
 from projects.models import Project
-from .models import Task
+from .models import Comment, Task
 
 
 User = get_user_model()
@@ -1648,5 +1649,511 @@ class TaskStatisticsAPITests(APITestCase):
         )
 
         response = self.client.get(url)
+
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+
+User = get_user_model()
+
+class CommentAPITests(APITestCase):
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.owner = User.objects.create_user(
+            username='owner',
+            password='testpass123',
+        )
+        cls.admin = User.objects.create_user(
+            username='admin',
+            password='testpass123',
+        )
+        cls.member = User.objects.create_user(
+            username='member',
+            password='testpass123',
+        )
+        cls.other_member = User.objects.create_user(
+            username='other_member',
+            password='testpass123',
+        )
+        cls.outsider = User.objects.create_user(
+            username='outsider',
+            password='testpass123',
+        )
+
+        cls.workspace = Workspace.objects.create(
+            name='Test Workspace',
+            created_by=cls.owner,
+        )
+
+        WorkspaceMembership.objects.create(
+            workspace=cls.workspace,
+            user=cls.owner,
+            role=WorkspaceMembership.Role.OWNER,
+        )
+        WorkspaceMembership.objects.create(
+            workspace=cls.workspace,
+            user=cls.admin,
+            role=WorkspaceMembership.Role.ADMIN,
+        )
+        WorkspaceMembership.objects.create(
+            workspace=cls.workspace,
+            user=cls.member,
+            role=WorkspaceMembership.Role.MEMBER,
+        )
+        WorkspaceMembership.objects.create(
+            workspace=cls.workspace,
+            user=cls.other_member,
+            role=WorkspaceMembership.Role.MEMBER,
+        )
+
+        cls.project = Project.objects.create(
+            workspace=cls.workspace,
+            name='Test Project',
+            key='TEST',
+            created_by=cls.owner,
+        )
+
+        cls.task = Task.objects.create(
+            project=cls.project,
+            title='Test Task',
+            created_by=cls.owner,
+        )
+
+        cls.owner_comment = Comment.objects.create(
+            task=cls.task,
+            user=cls.owner,
+            content='Owner comment',
+        )
+
+        cls.member_comment = Comment.objects.create(
+            task=cls.task,
+            user=cls.member,
+            content='Member comment',
+        )
+
+        cls.admin_comment = Comment.objects.create(
+            task=cls.task,
+            user=cls.admin,
+            content='Admin comment',
+        )
+
+    def authenticate(self, user):
+        refresh = RefreshToken.for_user(user)
+        self.client.credentials(
+            HTTP_AUTHORIZATION=f'Bearer {refresh.access_token}'
+        )
+
+    def comment_list_url(self):
+        return reverse(
+            'comment-list-create',
+            kwargs={
+                'workspace_id': self.workspace.id,
+                'project_id': self.project.id,
+                'task_id': self.task.id,
+            },
+        )
+
+    def comment_detail_url(self, comment):
+        return reverse(
+            'comment-detail',
+            kwargs={
+                'workspace_id': self.workspace.id,
+                'project_id': self.project.id,
+                'task_id': self.task.id,
+                'pk': comment.id,
+            },
+        )
+
+    # -------------------------
+    # LIST COMMENTS
+    # -------------------------
+
+    def test_workspace_member_can_list_comments(self):
+        self.authenticate(self.member)
+
+        response = self.client.get(self.comment_list_url())
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(response.data), 3)
+
+    def test_owner_can_list_comments(self):
+        self.authenticate(self.owner)
+
+        response = self.client.get(self.comment_list_url())
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+
+    def test_admin_can_list_comments(self):
+        self.authenticate(self.admin)
+
+        response = self.client.get(self.comment_list_url())
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+
+    def test_outsider_cannot_list_comments(self):
+        self.authenticate(self.outsider)
+
+        response = self.client.get(self.comment_list_url())
+
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_unauthenticated_user_cannot_list_comments(self):
+        response = self.client.get(self.comment_list_url())
+
+        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+
+    # -------------------------
+    # CREATE COMMENTS
+    # -------------------------
+
+    def test_workspace_member_can_create_comment(self):
+        self.authenticate(self.member)
+
+        response = self.client.post(
+            self.comment_list_url(),
+            {'content': 'New comment'},
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(response.data['content'], 'New comment')
+
+        comment = Comment.objects.latest('id')
+        self.assertEqual(comment.user, self.member)
+        self.assertEqual(comment.task, self.task)
+        self.assertEqual(comment.user, self.member)
+        self.assertEqual(comment.task, self.task)
+
+    def test_owner_can_create_comment(self):
+        self.authenticate(self.owner)
+
+        response = self.client.post(
+            self.comment_list_url(),
+            {'content': 'Owner new comment'},
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+
+    def test_admin_can_create_comment(self):
+        self.authenticate(self.admin)
+
+        response = self.client.post(
+            self.comment_list_url(),
+            {'content': 'Admin new comment'},
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+
+    def test_outsider_cannot_create_comment(self):
+        self.authenticate(self.outsider)
+
+        response = self.client.post(
+            self.comment_list_url(),
+            {'content': 'Outsider comment'},
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_create_comment_with_empty_content(self):
+        self.authenticate(self.member)
+
+        response = self.client.post(
+            self.comment_list_url(),
+            {'content': ''},
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_create_comment_with_whitespace_content(self):
+        self.authenticate(self.member)
+
+        response = self.client.post(
+            self.comment_list_url(),
+            {'content': '     '},
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_create_comment_without_content(self):
+        self.authenticate(self.member)
+
+        response = self.client.post(
+            self.comment_list_url(),
+            {},
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    # -------------------------
+    # RETRIEVE COMMENT
+    # -------------------------
+
+    def test_member_can_retrieve_own_comment(self):
+        self.authenticate(self.member)
+
+        response = self.client.get(
+            self.comment_detail_url(self.member_comment)
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+
+    def test_member_can_retrieve_other_members_comment(self):
+        self.authenticate(self.member)
+
+        response = self.client.get(
+            self.comment_detail_url(self.owner_comment)
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+
+    def test_owner_can_retrieve_comment(self):
+        self.authenticate(self.owner)
+
+        response = self.client.get(
+            self.comment_detail_url(self.member_comment)
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+
+    def test_admin_can_retrieve_comment(self):
+        self.authenticate(self.admin)
+
+        response = self.client.get(
+            self.comment_detail_url(self.owner_comment)
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+
+    def test_outsider_cannot_retrieve_comment(self):
+        self.authenticate(self.outsider)
+
+        response = self.client.get(
+            self.comment_detail_url(self.member_comment)
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+    # -------------------------
+    # UPDATE COMMENT
+    # -------------------------
+
+    def test_member_can_update_own_comment(self):
+        self.authenticate(self.member)
+
+        response = self.client.patch(
+            self.comment_detail_url(self.member_comment),
+            {'content': 'Updated member comment'},
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+
+        self.member_comment.refresh_from_db()
+        self.assertEqual(
+            self.member_comment.content,
+            'Updated member comment',
+        )
+
+    def test_member_cannot_update_other_members_comment(self):
+        self.authenticate(self.member)
+
+        response = self.client.patch(
+            self.comment_detail_url(self.owner_comment),
+            {'content': 'Trying to update owner comment'},
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_admin_cannot_update_other_members_comment(self):
+        self.authenticate(self.admin)
+
+        response = self.client.patch(
+            self.comment_detail_url(self.member_comment),
+            {'content': 'Trying to update member comment'},
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_owner_cannot_update_admin_comment(self):
+        self.authenticate(self.owner)
+
+        response = self.client.patch(
+            self.comment_detail_url(self.admin_comment),
+            {'content': 'Trying to update admin comment'},
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_owner_can_update_own_comment(self):
+        self.authenticate(self.owner)
+
+        response = self.client.patch(
+            self.comment_detail_url(self.owner_comment),
+            {'content': 'Updated owner comment'},
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+
+    def test_update_comment_with_empty_content(self):
+        self.authenticate(self.member)
+
+        response = self.client.patch(
+            self.comment_detail_url(self.member_comment),
+            {'content': '   '},
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_update_comment_with_whitespace_is_trimmed(self):
+        self.authenticate(self.member)
+
+        response = self.client.patch(
+            self.comment_detail_url(self.member_comment),
+            {'content': '  Updated content  '},
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+
+        self.member_comment.refresh_from_db()
+        self.assertEqual(self.member_comment.content, 'Updated content')
+
+    # -------------------------
+    # DELETE COMMENT
+    # -------------------------
+
+    def test_member_can_delete_own_comment(self):
+        self.authenticate(self.member)
+
+        response = self.client.delete(
+            self.comment_detail_url(self.member_comment)
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
+        self.assertFalse(
+            Comment.objects.filter(pk=self.member_comment.pk).exists()
+        )
+
+    def test_member_cannot_delete_other_members_comment(self):
+        self.authenticate(self.member)
+
+        response = self.client.delete(
+            self.comment_detail_url(self.owner_comment)
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_admin_can_delete_member_comment(self):
+        self.authenticate(self.admin)
+
+        response = self.client.delete(
+            self.comment_detail_url(self.member_comment)
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
+
+    def test_admin_can_delete_owner_comment(self):
+        self.authenticate(self.admin)
+
+        response = self.client.delete(
+            self.comment_detail_url(self.owner_comment)
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
+
+    def test_owner_can_delete_admin_comment(self):
+        self.authenticate(self.owner)
+
+        response = self.client.delete(
+            self.comment_detail_url(self.admin_comment)
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
+
+    def test_admin_can_delete_own_comment(self):
+        self.authenticate(self.admin)
+
+        response = self.client.delete(
+            self.comment_detail_url(self.admin_comment)
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
+
+    def test_owner_can_delete_own_comment(self):
+        self.authenticate(self.owner)
+
+        response = self.client.delete(
+            self.comment_detail_url(self.owner_comment)
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
+
+    def test_member_cannot_delete_admin_comment(self):
+        self.authenticate(self.member)
+
+        response = self.client.delete(
+            self.comment_detail_url(self.admin_comment)
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_outsider_cannot_delete_comment(self):
+        self.authenticate(self.outsider)
+
+        response = self.client.delete(
+            self.comment_detail_url(self.member_comment)
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+    # -------------------------
+    # URL SCOPE
+    # -------------------------
+
+    def test_comment_not_accessible_with_wrong_project_id(self):
+        self.authenticate(self.member)
+
+        response = self.client.get(
+            reverse(
+                'comment-detail',
+                kwargs={
+                    'workspace_id': self.workspace.id,
+                    'project_id': self.project.id + 999,
+                    'task_id': self.task.id,
+                    'pk': self.member_comment.id,
+                },
+            )
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_comment_not_accessible_with_wrong_workspace_id(self):
+        self.authenticate(self.member)
+
+        response = self.client.get(
+            reverse(
+                'comment-detail',
+                kwargs={
+                    'workspace_id': self.workspace.id + 999,
+                    'project_id': self.project.id,
+                    'task_id': self.task.id,
+                    'pk': self.member_comment.id,
+                },
+            )
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_comment_not_accessible_with_wrong_task_id(self):
+        self.authenticate(self.member)
+
+        response = self.client.get(
+            reverse(
+                'comment-detail',
+                kwargs={
+                    'workspace_id': self.workspace.id,
+                    'project_id': self.project.id,
+                    'task_id': self.task.id + 999,
+                    'pk': self.member_comment.id,
+                },
+            )
+        )
 
         self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)

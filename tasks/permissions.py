@@ -61,3 +61,61 @@ class IsTaskWorkspaceAccess(BasePermission):
         return IsTaskWorkspaceUpdate().has_object_permission(
             request, view, obj
         )
+
+
+class BaseCommentWorkspacePermission(BasePermission):
+    def get_membership(self, request, obj):
+        return WorkspaceMembership.objects.filter(
+            workspace_id=obj.task.project.workspace_id,
+            user=request.user,
+        ).first()
+
+    def has_object_permission(self, request, view, obj):
+        membership = self.get_membership(request, obj)
+        return membership is not None
+
+
+class CommentUpdateAccessPermissions(BaseCommentWorkspacePermission):
+    def has_object_permission(self, request, view, obj):
+        membership = self.get_membership(request, obj)
+
+        if membership is None:
+            return False
+
+        return obj.user == request.user
+
+
+class CommentDeleteAccessPermissions(BaseCommentWorkspacePermission):
+    def has_object_permission(self, request, view, obj):
+        membership = self.get_membership(request, obj)
+
+        if membership is None:
+            return False
+
+        if membership.role in [
+            WorkspaceMembership.Role.OWNER,
+            WorkspaceMembership.Role.ADMIN,
+        ]:
+            return True
+
+        return obj.user == request.user
+
+
+class IsCommentAccessPermissions(BasePermission):
+    def has_object_permission(self, request, view, obj):
+        if request.method == 'DELETE':
+            return CommentDeleteAccessPermissions().has_object_permission(
+                request, view, obj
+            )
+
+        if request.method == 'PATCH':
+            return CommentUpdateAccessPermissions().has_object_permission(
+                request, view, obj
+            )
+
+        if request.method in SAFE_METHODS:
+            return BaseCommentWorkspacePermission().has_object_permission(
+            request, view, obj
+        )
+
+        return False

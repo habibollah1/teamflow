@@ -8,6 +8,8 @@ from django.db.models import Count, Q
 from django.utils import timezone
 from rest_framework.views import APIView
 from rest_framework.response import Response
+from notifications.models import Notification
+from notifications.services import create_notification
 
 from projects.models import Project
 from .paginations import TaskPagination
@@ -123,6 +125,24 @@ class TaskDetailView(generics.RetrieveUpdateDestroyAPIView):
         context['workspace'] = membership.workspace
 
         return context
+
+    def perform_update(self, serializer):
+        old_assignee = self.get_object().assigned_to
+
+        task = serializer.save()
+
+        new_assignee = task.assigned_to
+
+        if (
+            old_assignee != new_assignee
+            and new_assignee is not None
+        ):
+            create_notification(
+                recipient=new_assignee,
+                actor=self.request.user,
+                verb=Notification.Verb.TASK_ASSIGNED,
+                task=task,
+            )
 
 
 class TaskCreateView(generics.CreateAPIView):

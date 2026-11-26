@@ -6,6 +6,7 @@ from datetime import timedelta
 from django.utils import timezone
 from rest_framework_simplejwt.tokens import RefreshToken
 
+from notifications.models import Notification
 from workspaces.models import Workspace, WorkspaceMembership
 from projects.models import Project
 from .models import Comment, Task
@@ -660,6 +661,64 @@ class TaskDetailAPITests(APITestCase):
             response.status_code,
             status.HTTP_404_NOT_FOUND,
         )
+
+    def test_assigning_task_to_new_user_creates_notification(self):
+        self.client.force_authenticate(user=self.owner)
+
+        response = self.client.patch(
+            self.url,
+            {'assigned_to': self.admin.id},
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+
+        self.assertEqual(
+            Notification.objects.filter(
+                recipient=self.admin,
+                actor=self.owner,
+                task=self.task,
+                verb=Notification.Verb.TASK_ASSIGNED,
+            ).count(),
+            1,
+        )
+
+    def test_updating_task_without_changing_assignee_does_not_create_notification(self):
+        self.client.force_authenticate(user=self.owner)
+
+        response = self.client.patch(
+            self.url,
+            {'title': 'Updated homepage'},
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(Notification.objects.count(), 0)
+
+    def test_assigning_same_user_does_not_create_duplicate_notification(self):
+        self.client.force_authenticate(user=self.owner)
+
+        response = self.client.patch(
+            self.url,
+            {'assigned_to': self.member.id},
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(Notification.objects.count(), 0)
+
+    def test_removing_assignee_does_not_create_notification(self):
+        self.client.force_authenticate(user=self.owner)
+
+        response = self.client.patch(
+            self.url,
+            {'assigned_to': None},
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(Notification.objects.count(), 0)
+
 
 
 User = get_user_model()

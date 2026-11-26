@@ -47,6 +47,7 @@ INSTALLED_APPS = [
     'projects',
     'tasks',
     'workspaces',
+    'notifications',
 ]
 
 MIDDLEWARE = [

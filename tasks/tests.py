@@ -719,6 +719,81 @@ class TaskDetailAPITests(APITestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(Notification.objects.count(), 0)
 
+    def test_changing_task_status_creates_notification_for_assignee(self):
+        self.client.force_authenticate(user=self.owner)
+
+        response = self.client.patch(
+            self.url,
+            {'status': Task.Status.DONE},
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+
+        self.assertEqual(
+            Notification.objects.filter(
+                recipient=self.member,
+                actor=self.owner,
+                task=self.task,
+                verb=Notification.Verb.TASK_STATUS_CHANGED,
+            ).count(),
+            1,
+        )
+
+    def test_updating_task_without_changing_status_does_not_create_notification(self):
+        self.client.force_authenticate(user=self.owner)
+
+        response = self.client.patch(
+            self.url,
+            {'title': 'Updated homepage'},
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+
+        self.assertFalse(
+            Notification.objects.filter(
+                verb=Notification.Verb.TASK_STATUS_CHANGED,
+            ).exists()
+        )
+
+    def test_assignee_changing_own_task_status_does_not_create_notification(self):
+        self.client.force_authenticate(user=self.member)
+
+        response = self.client.patch(
+            self.url,
+            {'status': Task.Status.DONE},
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+
+        self.assertFalse(
+            Notification.objects.filter(
+                verb=Notification.Verb.TASK_STATUS_CHANGED,
+            ).exists()
+        )
+
+
+    def test_changing_status_without_assignee_does_not_create_notification(self):
+        self.task.assigned_to = None
+        self.task.save(update_fields=['assigned_to'])
+
+        self.client.force_authenticate(user=self.owner)
+
+        response = self.client.patch(
+            self.url,
+            {'status': Task.Status.DONE},
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+
+        self.assertFalse(
+            Notification.objects.filter(
+                verb=Notification.Verb.TASK_STATUS_CHANGED,
+            ).exists()
+        )
 
 
 User = get_user_model()

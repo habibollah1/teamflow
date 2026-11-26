@@ -144,6 +144,39 @@ class TaskDetailView(generics.RetrieveUpdateDestroyAPIView):
                 task=task,
             )
 
+    def perform_update(self, serializer):
+        old_assignee = serializer.instance.assigned_to
+        old_status = serializer.instance.status
+
+        task = serializer.save()
+
+        new_assignee = task.assigned_to
+        new_status = task.status
+
+        # Task assignment notification
+        if (
+            old_assignee != new_assignee
+            and new_assignee is not None
+        ):
+            create_notification(
+                recipient=new_assignee,
+                actor=self.request.user,
+                verb=Notification.Verb.TASK_ASSIGNED,
+                task=task,
+            )
+
+        # Task status change notification
+        if (
+            old_status != new_status
+            and task.assigned_to is not None
+        ):
+            create_notification(
+                recipient=task.assigned_to,
+                actor=self.request.user,
+                verb=Notification.Verb.TASK_STATUS_CHANGED,
+                task=task,
+            )
+
 
 class TaskCreateView(generics.CreateAPIView):
     serializer_class = TaskCreateSerializer

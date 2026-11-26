@@ -210,9 +210,17 @@ class CommentListCreateView(generics.ListCreateAPIView):
         return CommentSerializer
 
     def perform_create(self, serializer):
-        serializer.save(
+        comment = serializer.save(
             task=self.get_task(),
             user=self.request.user,
+        )
+
+        create_notification(
+            recipient=comment.task.created_by,
+            actor=self.request.user,
+            verb=Notification.Verb.COMMENT_ADDED,
+            task=comment.task,
+            comment=comment,
         )
 
 

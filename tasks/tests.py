@@ -1795,6 +1795,10 @@ class CommentAPITests(APITestCase):
             user=cls.admin,
             content='Admin comment',
         )
+        cls.url = (
+            f'/api/workspaces/{cls.workspace.id}/'
+            f'projects/{cls.project.id}/tasks/{cls.task.id}/comments/'
+        )
 
     def authenticate(self, user):
         refresh = RefreshToken.for_user(user)
@@ -2216,3 +2220,58 @@ class CommentAPITests(APITestCase):
         )
 
         self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+    def test_creating_comment_creates_notification_for_task_creator(self):
+        self.client.force_authenticate(user=self.member)
+
+        response = self.client.post(
+            self.url,
+            {'content': 'This is a new comment'},
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+
+        comment = Comment.objects.get(content='This is a new comment')
+
+        notification = Notification.objects.get(
+            recipient=self.owner,
+            actor=self.member,
+            verb=Notification.Verb.COMMENT_ADDED,
+        )
+
+        self.assertEqual(notification.task, self.task)
+        self.assertEqual(notification.comment, comment)
+
+
+    def test_task_creator_commenting_on_own_task_does_not_create_notification(self):
+        self.client.force_authenticate(user=self.owner)
+
+        response = self.client.post(
+            self.url,
+            {'content': 'Owner comment'},
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertFalse(Notification.objects.exists())
+
+
+    def test_comment_notification_is_not_created_for_other_workspace_member(self):
+        self.client.force_authenticate(user=self.member)
+
+        response = self.client.post(
+            self.url,
+            {'content': 'Member comment'},
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+
+        self.assertEqual(
+            Notification.objects.filter(recipient=self.owner).count(),
+            1,
+        )
+        self.assertEqual(
+            Notification.objects.filter(recipient=self.admin).count(),
+            0,
+        )

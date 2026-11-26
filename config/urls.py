@@ -29,6 +29,7 @@ urlpatterns = [
     path('api/workspaces/', include('workspaces.urls')),
     path('api/', include('projects.urls')),
     path('api/', include('tasks.urls')),
+    path('api/notifications/', include('notifications.urls')),
 ]
 if settings.DEBUG:
     from debug_toolbar.toolbar import debug_toolbar_urls

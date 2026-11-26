@@ -1,3 +1,5 @@
+from rest_framework.response import Response
+from rest_framework.views import APIView
 from rest_framework import generics
 from rest_framework.permissions import IsAuthenticated
 
@@ -28,3 +30,17 @@ class NotificationUpdateView(generics.UpdateAPIView):
         return Notification.objects.filter(
             recipient=self.request.user,
         )
+
+
+class MarkAllNotificationsAsReadView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        updated_count = Notification.objects.filter(
+            recipient=request.user,
+            is_read=False,
+        ).update(is_read=True)
+
+        return Response({
+            'updated_count': updated_count,
+        })

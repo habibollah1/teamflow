@@ -228,3 +228,99 @@ class NotificationUpdateAPITests(APITestCase):
             self.notification.verb,
             Notification.Verb.TASK_ASSIGNED,
         )
+
+
+class MarkAllNotificationsAsReadAPITests(APITestCase):
+
+    def setUp(self):
+        self.owner = User.objects.create_user(
+            username='mark_all_owner',
+            password='testpass123',
+        )
+        self.other_user = User.objects.create_user(
+            username='mark_all_other',
+            password='testpass123',
+        )
+
+        self.unread_notification_1 = Notification.objects.create(
+            recipient=self.owner,
+            verb=Notification.Verb.TASK_ASSIGNED,
+            is_read=False,
+        )
+
+        self.unread_notification_2 = Notification.objects.create(
+            recipient=self.owner,
+            verb=Notification.Verb.COMMENT_ADDED,
+            is_read=False,
+        )
+
+        self.read_notification = Notification.objects.create(
+            recipient=self.owner,
+            verb=Notification.Verb.TASK_STATUS_CHANGED,
+            is_read=True,
+        )
+
+        self.other_user_notification = Notification.objects.create(
+            recipient=self.other_user,
+            verb=Notification.Verb.TASK_ASSIGNED,
+            is_read=False,
+        )
+
+        self.url = '/api/notifications/mark-all-as-read/'
+
+    def test_marks_all_own_unread_notifications_as_read(self):
+        self.client.force_authenticate(user=self.owner)
+
+        response = self.client.post(self.url)
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data['updated_count'], 2)
+
+        self.unread_notification_1.refresh_from_db()
+        self.unread_notification_2.refresh_from_db()
+
+        self.assertTrue(self.unread_notification_1.is_read)
+        self.assertTrue(self.unread_notification_2.is_read)
+
+    def test_does_not_change_already_read_notifications(self):
+        self.client.force_authenticate(user=self.owner)
+
+        response = self.client.post(self.url)
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+
+        self.read_notification.refresh_from_db()
+        self.assertTrue(self.read_notification.is_read)
+
+    def test_does_not_change_other_users_notifications(self):
+        self.client.force_authenticate(user=self.owner)
+
+        self.client.post(self.url)
+
+        self.other_user_notification.refresh_from_db()
+        self.assertFalse(self.other_user_notification.is_read)
+
+    def test_repeated_request_returns_zero_updated_count(self):
+        self.client.force_authenticate(user=self.owner)
+
+        first_response = self.client.post(self.url)
+        second_response = self.client.post(self.url)
+
+        self.assertEqual(first_response.data['updated_count'], 2)
+        self.assertEqual(second_response.data['updated_count'], 0)
+
+    def test_user_without_unread_notifications_gets_zero(self):
+        self.client.force_authenticate(user=self.other_user)
+
+        response = self.client.post(self.url)
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data['updated_count'], 1)
+
+    def test_unauthenticated_user_cannot_mark_notifications_as_read(self):
+        response = self.client.post(self.url)
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_401_UNAUTHORIZED,
+        )

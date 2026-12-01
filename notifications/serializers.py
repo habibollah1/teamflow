@@ -24,3 +24,7 @@ class NotificationUpdateSerializer(serializers.ModelSerializer):
     class Meta:
         model = Notification
         fields = ['is_read']
+
+
+class UnreadNotificationCountSerializer(serializers.Serializer):
+    unread_count = serializers.IntegerField()

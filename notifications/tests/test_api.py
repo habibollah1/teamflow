@@ -324,3 +324,76 @@ class MarkAllNotificationsAsReadAPITests(APITestCase):
             response.status_code,
             status.HTTP_401_UNAUTHORIZED,
         )
+
+
+
+class UnreadNotificationCountAPITests(APITestCase):
+
+    def setUp(self):
+        self.user = User.objects.create_user(
+            username='testuser',
+            password='testpass123',
+        )
+
+        self.other_user = User.objects.create_user(
+            username='otheruser',
+            password='testpass123',
+        )
+
+        self.url = '/api/notifications/unread-count/'
+
+    def test_returns_unread_notification_count(self):
+        Notification.objects.create(
+            recipient=self.user,
+            verb=Notification.Verb.TASK_ASSIGNED,
+            is_read=False,
+        )
+
+        Notification.objects.create(
+            recipient=self.user,
+            verb=Notification.Verb.COMMENT_ADDED,
+            is_read=False,
+        )
+
+        self.client.force_authenticate(user=self.user)
+
+        response = self.client.get(self.url)
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data['unread_count'], 2)
+
+    def test_returns_zero_when_user_has_no_unread_notifications(self):
+        Notification.objects.create(
+            recipient=self.user,
+            verb=Notification.Verb.TASK_ASSIGNED,
+            is_read=True,
+        )
+
+        self.client.force_authenticate(user=self.user)
+
+        response = self.client.get(self.url)
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data['unread_count'], 0)
+
+    def test_does_not_count_other_users_notifications(self):
+        Notification.objects.create(
+            recipient=self.other_user,
+            verb=Notification.Verb.TASK_ASSIGNED,
+            is_read=False,
+        )
+
+        self.client.force_authenticate(user=self.user)
+
+        response = self.client.get(self.url)
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data['unread_count'], 0)
+
+    def test_anonymous_user_cannot_get_unread_count(self):
+        response = self.client.get(self.url)
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_401_UNAUTHORIZED,
+        )

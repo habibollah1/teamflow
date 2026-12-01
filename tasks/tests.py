@@ -1053,6 +1053,69 @@ class TaskCreateAPITests(APITestCase):
 
         self.assertEqual(task.assigned_to, self.member)
 
+    def test_creating_task_with_assignee_creates_notification(self):
+        self.client.force_authenticate(user=self.owner)
+
+        payload = {
+            **self.valid_payload,
+            'assigned_to': self.member.id,
+        }
+
+        response = self.client.post(
+            self.url,
+            payload,
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+
+        notification = Notification.objects.get(
+            recipient=self.member,
+        )
+
+        self.assertEqual(
+            notification.actor,
+            self.owner,
+        )
+        self.assertEqual(
+            notification.verb,
+            Notification.Verb.TASK_ASSIGNED,
+        )
+        self.assertEqual(
+            notification.task.created_by,
+            self.owner,
+        )
+        self.assertFalse(notification.is_read)
+
+    def test_creating_task_without_assignee_does_not_create_notification(self):
+        self.client.force_authenticate(user=self.owner)
+
+        response = self.client.post(
+            self.url,
+            self.valid_payload,
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(Notification.objects.count(), 0)
+
+    def test_creating_task_assigned_to_creator_does_not_create_notification(self):
+        self.client.force_authenticate(user=self.owner)
+
+        payload = {
+            **self.valid_payload,
+            'assigned_to': self.owner.id,
+        }
+
+        response = self.client.post(
+            self.url,
+            payload,
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(Notification.objects.count(), 0)
+
     def test_cannot_assign_task_to_non_workspace_member(self):
         self.client.force_authenticate(user=self.owner)
 

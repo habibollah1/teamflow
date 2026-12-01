@@ -127,24 +127,6 @@ class TaskDetailView(generics.RetrieveUpdateDestroyAPIView):
         return context
 
     def perform_update(self, serializer):
-        old_assignee = self.get_object().assigned_to
-
-        task = serializer.save()
-
-        new_assignee = task.assigned_to
-
-        if (
-            old_assignee != new_assignee
-            and new_assignee is not None
-        ):
-            create_notification(
-                recipient=new_assignee,
-                actor=self.request.user,
-                verb=Notification.Verb.TASK_ASSIGNED,
-                task=task,
-            )
-
-    def perform_update(self, serializer):
         old_assignee = serializer.instance.assigned_to
         old_status = serializer.instance.status
 
@@ -213,10 +195,17 @@ class TaskCreateView(generics.CreateAPIView):
         return context
 
     def perform_create(self, serializer):
-        serializer.save(
+        task = serializer.save(
             project=self.get_project(),
             created_by=self.request.user,
         )
+        if task.assigned_to is not None:
+            create_notification(
+                recipient=task.assigned_to,
+                actor=self.request.user,
+                verb=Notification.Verb.TASK_ASSIGNED,
+                task=task,
+            )
 
 
 class CommentListCreateView(generics.ListCreateAPIView):

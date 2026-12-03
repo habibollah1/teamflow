@@ -872,3 +872,181 @@ class ProjectDeleteAPITests(APITestCase):
         self.assertTrue(
             Project.objects.filter(pk=another_project.pk).exists()
         )
+
+
+class ProjectIntegrityAPITests(APITestCase):
+    def setUp(self):
+        self.owner = User.objects.create_user(
+            username='integrity_owner',
+            password='TestPassword123!',
+        )
+        self.outsider = User.objects.create_user(
+            username='integrity_outsider',
+            password='TestPassword123!',
+        )
+        self.workspace = Workspace.objects.create(
+            name='Integrity Workspace',
+            created_by=self.owner,
+        )
+        WorkspaceMembership.objects.create(
+            workspace=self.workspace,
+            user=self.owner,
+            role=WorkspaceMembership.Role.OWNER,
+        )
+        self.project = Project.objects.create(
+            workspace=self.workspace,
+            name='Website',
+            key='WEB',
+            created_by=self.owner,
+        )
+
+    def test_duplicate_key_integrity_error_returns_400(self):
+        from unittest.mock import patch
+
+        self.client.force_authenticate(user=self.owner)
+        url = reverse(
+            'workspace-project-create',
+            kwargs={'workspace_id': self.workspace.id},
+        )
+        with patch(
+            'projects.serializers.ProjectCreateSerializer.validate_key',
+            lambda serializer, value: value.strip().upper(),
+        ):
+            response = self.client.post(
+                url,
+                {
+                    'name': 'Duplicate',
+                    'key': 'web',
+                    'description': 'Duplicate key',
+                },
+                format='json',
+            )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('key', response.data)
+        self.assertEqual(
+            Project.objects.filter(workspace=self.workspace, key='WEB').count(),
+            1,
+        )
+
+    def test_duplicate_key_on_update_returns_400(self):
+        from unittest.mock import patch
+
+        other = Project.objects.create(
+            workspace=self.workspace,
+            name='Mobile',
+            key='APP',
+            created_by=self.owner,
+        )
+        self.client.force_authenticate(user=self.owner)
+        url = reverse(
+            'workspace-project-detail',
+            kwargs={
+                'workspace_id': self.workspace.id,
+                'project_id': other.id,
+            },
+        )
+        with patch(
+            'projects.serializers.ProjectUpdateSerializer.validate_key',
+            lambda serializer, value: value.strip().upper(),
+        ):
+            response = self.client.patch(
+                url,
+                {'key': 'web'},
+                format='json',
+            )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('key', response.data)
+        other.refresh_from_db()
+        self.assertEqual(other.key, 'APP')
+
+    def test_unrelated_integrity_error_is_not_hidden_on_create(self):
+        from unittest.mock import patch
+
+        from django.db import IntegrityError
+
+        def raise_other(*args, **kwargs):
+            cause = Exception('other constraint')
+            cause.diag = type(
+                'Diag',
+                (),
+                {'constraint_name': 'projects_project_workspace_id_fkey'},
+            )()
+            raise IntegrityError('fk') from cause
+
+        self.client.force_authenticate(user=self.owner)
+        url = reverse(
+            'workspace-project-create',
+            kwargs={'workspace_id': self.workspace.id},
+        )
+        with patch(
+            'projects.serializers.ProjectCreateSerializer.save',
+            side_effect=raise_other,
+        ):
+            with self.assertRaises(IntegrityError):
+                self.client.post(
+                    url,
+                    {
+                        'name': 'Should Not Save',
+                        'key': 'NEW',
+                        'description': 'Other error',
+                    },
+                    format='json',
+                )
+
+        self.assertFalse(
+            Project.objects.filter(name='Should Not Save').exists()
+        )
+
+    def test_unrelated_integrity_error_is_not_hidden_on_update(self):
+        from unittest.mock import patch
+
+        from django.db import IntegrityError
+
+        def raise_other(*args, **kwargs):
+            cause = Exception('other constraint')
+            cause.diag = type(
+                'Diag',
+                (),
+                {'constraint_name': 'projects_project_created_by_id_fkey'},
+            )()
+            raise IntegrityError('fk') from cause
+
+        self.client.force_authenticate(user=self.owner)
+        url = reverse(
+            'workspace-project-detail',
+            kwargs={
+                'workspace_id': self.workspace.id,
+                'project_id': self.project.id,
+            },
+        )
+        with patch(
+            'projects.serializers.ProjectUpdateSerializer.save',
+            side_effect=raise_other,
+        ):
+            with self.assertRaises(IntegrityError):
+                self.client.patch(
+                    url,
+                    {'name': 'Broken Update'},
+                    format='json',
+                )
+
+        self.project.refresh_from_db()
+        self.assertEqual(self.project.name, 'Website')
+        self.assertEqual(self.project.key, 'WEB')
+
+    def test_project_permission_requires_membership_without_queryset(self):
+        from rest_framework.test import APIRequestFactory
+
+        from projects.permissions import CanManageWorkspaceProjects
+
+        request = APIRequestFactory().get('/')
+        request.user = self.outsider
+        self.assertFalse(
+            CanManageWorkspaceProjects().has_object_permission(
+                request,
+                None,
+                self.project,
+            )
+        )

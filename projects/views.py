@@ -1,4 +1,6 @@
+from django.db import IntegrityError, transaction
 from rest_framework import generics
+from rest_framework.exceptions import ValidationError
 from rest_framework.permissions import IsAuthenticated
 from django.shortcuts import get_object_or_404
 
@@ -7,6 +9,18 @@ from workspaces.models import Workspace
 
 from .models import Project
 from .serializers import ProjectCreateSerializer, ProjectListSerializer, ProjectUpdateSerializer
+
+PROJECT_KEY_CONSTRAINT = 'unique_project_key_per_workspace'
+
+
+def raise_if_duplicate_project_key(exc):
+    cause = exc.__cause__
+    diag = getattr(cause, 'diag', None)
+    if getattr(diag, 'constraint_name', None) != PROJECT_KEY_CONSTRAINT:
+        raise
+    raise ValidationError({
+        'key': 'This project key is already used in this workspace.',
+    }) from exc
 
 
 class WorkspaceProjectListView(generics.ListAPIView):
@@ -56,6 +70,13 @@ class WorkspaceProjectDetailView(generics.RetrieveUpdateDestroyAPIView):
         )
         return Project.objects.filter(workspace=workspace)
 
+    def perform_update(self, serializer):
+        try:
+            with transaction.atomic():
+                serializer.save()
+        except IntegrityError as exc:
+            raise_if_duplicate_project_key(exc)
+
 
 class WorkspaceProjectCreateView(generics.CreateAPIView):
     serializer_class = ProjectCreateSerializer
@@ -85,7 +106,11 @@ class WorkspaceProjectCreateView(generics.CreateAPIView):
             workspace,
         )
 
-        serializer.save(
-            workspace=workspace,
-            created_by=self.request.user,
-        )
+        try:
+            with transaction.atomic():
+                serializer.save(
+                    workspace=workspace,
+                    created_by=self.request.user,
+                )
+        except IntegrityError as exc:
+            raise_if_duplicate_project_key(exc)

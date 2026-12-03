@@ -18,11 +18,13 @@ class CanManageWorkspaceProjects(BasePermission):
 
 
     def has_object_permission(self, request, view, obj):
-        if request.method in SAFE_METHODS:
-            return True
-
-
         workspace = getattr(obj, 'workspace', obj)
+
+        if request.method in SAFE_METHODS:
+            return WorkspaceMembership.objects.filter(
+                workspace=workspace,
+                user=request.user,
+            ).exists()
 
         return WorkspaceMembership.objects.filter(
             workspace=workspace,

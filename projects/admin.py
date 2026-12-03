@@ -24,3 +24,9 @@ class ProjectAdmin(admin.ModelAdmin):
     list_filter = ('workspace',)
 
     readonly_fields = ('created_at', 'updated_at')
+
+    def get_readonly_fields(self, request, obj=None):
+        readonly = list(self.readonly_fields)
+        if obj is not None:
+            readonly.append('workspace')
+        return readonly

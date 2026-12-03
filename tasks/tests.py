@@ -2704,3 +2704,80 @@ class TaskRuleAPITests(APITestCase):
         self.task.refresh_from_db()
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertEqual(self.task.assigned_to, self.member)
+
+    def test_admin_cannot_assign_task_outside_workspace_or_change_project(self):
+        self.task.assigned_to = self.outsider
+        with self.assertRaises(Exception):
+            self.task.full_clean()
+
+        self.task.assigned_to = self.member
+        self.task.project = self.other_project
+        with self.assertRaises(Exception):
+            self.task.full_clean()
+
+    def test_comment_admin_rejects_author_outside_workspace(self):
+        comment = Comment(
+            task=self.task,
+            user=self.outsider,
+            content='Outside',
+        )
+        with self.assertRaises(Exception):
+            comment.full_clean()
+
+    def test_comment_admin_locks_other_authors_content(self):
+        from rest_framework.test import APIRequestFactory
+
+        from tasks.admin import CommentAdmin
+
+        comment = Comment.objects.create(
+            task=self.task,
+            user=self.member,
+            content='Member text',
+        )
+        request = APIRequestFactory().get('/')
+        request.user = self.owner
+        readonly = CommentAdmin(Comment, admin_site=None).get_readonly_fields(
+            request,
+            comment,
+        )
+        self.assertIn('content', readonly)
+        self.assertIn('task', readonly)
+        self.assertIn('user', readonly)
+
+        request.user = self.member
+        readonly = CommentAdmin(Comment, admin_site=None).get_readonly_fields(
+            request,
+            comment,
+        )
+        self.assertNotIn('content', readonly)
+
+    def test_comment_admin_delete_follows_workspace_role(self):
+        from django.contrib.admin.sites import AdminSite
+        from django.core.exceptions import PermissionDenied
+        from rest_framework.test import APIRequestFactory
+
+        from tasks.admin import CommentAdmin
+
+        comment = Comment.objects.create(
+            task=self.task,
+            user=self.member,
+            content='Member text',
+        )
+        admin_model = CommentAdmin(Comment, AdminSite())
+        owner_request = APIRequestFactory().get('/')
+        owner_request.user = self.owner
+        member_request = APIRequestFactory().get('/')
+        member_request.user = self.other_member
+
+        self.assertTrue(
+            admin_model._can_delete_comment(owner_request, comment)
+        )
+        self.assertFalse(
+            admin_model._can_delete_comment(member_request, comment)
+        )
+        with self.assertRaises(PermissionDenied):
+            admin_model.delete_model(member_request, comment)
+        self.assertTrue(Comment.objects.filter(pk=comment.pk).exists())
+
+        admin_model.delete_model(owner_request, comment)
+        self.assertFalse(Comment.objects.filter(pk=comment.pk).exists())

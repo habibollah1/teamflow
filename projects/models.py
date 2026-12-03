@@ -1,5 +1,6 @@
 
 from django.conf import settings
+from django.core.exceptions import ValidationError
 from django.db import models
 
 
@@ -27,6 +28,23 @@ class Project(models.Model):
                 name='unique_project_key_per_workspace',
             )
         ]
+
+    def clean(self):
+        if not self.pk:
+            return
+
+        original_workspace_id = (
+            Project.objects.filter(pk=self.pk)
+            .values_list('workspace_id', flat=True)
+            .first()
+        )
+        if (
+            original_workspace_id is not None
+            and self.workspace_id != original_workspace_id
+        ):
+            raise ValidationError({
+                'workspace': 'Project workspace cannot be changed.',
+            })
 
     def __str__(self):
         return f'{self.key} - {self.name}'

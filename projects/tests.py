@@ -873,6 +873,38 @@ class ProjectDeleteAPITests(APITestCase):
             Project.objects.filter(pk=another_project.pk).exists()
         )
 
+    def test_deleting_project_removes_tasks_and_comments_and_nulls_notifications(self):
+        from notifications.models import Notification
+        from tasks.models import Comment, Task
+
+        task = Task.objects.create(
+            project=self.project,
+            title='Cascade',
+            created_by=self.owner,
+        )
+        comment = Comment.objects.create(
+            task=task,
+            user=self.owner,
+            content='Cascade comment',
+        )
+        notification = Notification.objects.create(
+            recipient=self.member,
+            actor=self.owner,
+            verb=Notification.Verb.COMMENT_ADDED,
+            task=task,
+            comment=comment,
+        )
+
+        self.client.force_authenticate(user=self.owner)
+        response = self.client.delete(self.url)
+
+        self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
+        self.assertFalse(Task.objects.filter(pk=task.pk).exists())
+        self.assertFalse(Comment.objects.filter(pk=comment.pk).exists())
+        notification.refresh_from_db()
+        self.assertIsNone(notification.task_id)
+        self.assertIsNone(notification.comment_id)
+
 
 class ProjectIntegrityAPITests(APITestCase):
     def setUp(self):
@@ -1050,3 +1082,14 @@ class ProjectIntegrityAPITests(APITestCase):
                 self.project,
             )
         )
+
+    def test_project_workspace_cannot_change_after_create(self):
+        from django.core.exceptions import ValidationError
+
+        other = Workspace.objects.create(
+            name='Elsewhere',
+            created_by=self.owner,
+        )
+        self.project.workspace = other
+        with self.assertRaises(ValidationError):
+            self.project.full_clean()

@@ -757,7 +757,7 @@ class TaskDetailAPITests(APITestCase):
             ).exists()
         )
 
-    def test_assignee_changing_own_task_status_does_not_create_notification(self):
+    def test_assignee_changing_own_status_notifies_creator_not_self(self):
         self.client.force_authenticate(user=self.member)
 
         response = self.client.patch(
@@ -770,8 +770,17 @@ class TaskDetailAPITests(APITestCase):
 
         self.assertFalse(
             Notification.objects.filter(
+                recipient=self.member,
                 verb=Notification.Verb.TASK_STATUS_CHANGED,
             ).exists()
+        )
+        self.assertEqual(
+            Notification.objects.filter(
+                recipient=self.owner,
+                actor=self.member,
+                verb=Notification.Verb.TASK_STATUS_CHANGED,
+            ).count(),
+            1,
         )
 
 
@@ -1251,7 +1260,21 @@ class TaskUpdateAPITests(APITestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(self.task.title, 'Updated by Admin')
 
-    def test_member_can_update_own_assigned_task(self):
+    def test_member_can_update_status_of_own_assigned_task(self):
+        self.client.force_authenticate(user=self.member)
+
+        response = self.client.patch(
+            self.url,
+            {'status': Task.Status.DONE},
+            format='json',
+        )
+
+        self.task.refresh_from_db()
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(self.task.status, Task.Status.DONE)
+
+    def test_member_cannot_update_title_of_own_assigned_task(self):
         self.client.force_authenticate(user=self.member)
 
         response = self.client.patch(
@@ -1262,8 +1285,8 @@ class TaskUpdateAPITests(APITestCase):
 
         self.task.refresh_from_db()
 
-        self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertEqual(self.task.title, 'Updated by Member')
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertEqual(self.task.title, 'Original Task')
 
     def test_member_cannot_update_task_assigned_to_other_user(self):
         self.task.assigned_to = self.other_member
@@ -1293,7 +1316,7 @@ class TaskUpdateAPITests(APITestCase):
 
         self.task.refresh_from_db()
 
-        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
         self.assertEqual(self.task.assigned_to, self.member)
 
     def test_member_cannot_remove_assigned_to(self):
@@ -1307,7 +1330,7 @@ class TaskUpdateAPITests(APITestCase):
 
         self.task.refresh_from_db()
 
-        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
         self.assertEqual(self.task.assigned_to, self.member)
 
     def test_owner_can_assign_task_to_workspace_member(self):
@@ -2413,3 +2436,271 @@ class CommentAPITests(APITestCase):
             Notification.objects.filter(recipient=self.admin).count(),
             0,
         )
+
+
+class TaskRuleAPITests(APITestCase):
+    def setUp(self):
+        self.owner = User.objects.create_user(
+            username='rule_owner',
+            password='TestPassword123!',
+        )
+        self.admin = User.objects.create_user(
+            username='rule_admin',
+            password='TestPassword123!',
+        )
+        self.member = User.objects.create_user(
+            username='rule_member',
+            password='TestPassword123!',
+        )
+        self.other_member = User.objects.create_user(
+            username='rule_other_member',
+            password='TestPassword123!',
+        )
+        self.outsider = User.objects.create_user(
+            username='rule_outsider',
+            password='TestPassword123!',
+        )
+        self.workspace = Workspace.objects.create(
+            name='Rule Workspace',
+            created_by=self.owner,
+        )
+        self.other_workspace = Workspace.objects.create(
+            name='Other Rule Workspace',
+            created_by=self.owner,
+        )
+        for user, role, workspace in (
+            (self.owner, WorkspaceMembership.Role.OWNER, self.workspace),
+            (self.admin, WorkspaceMembership.Role.ADMIN, self.workspace),
+            (self.member, WorkspaceMembership.Role.MEMBER, self.workspace),
+            (self.other_member, WorkspaceMembership.Role.MEMBER, self.workspace),
+            (self.owner, WorkspaceMembership.Role.OWNER, self.other_workspace),
+        ):
+            WorkspaceMembership.objects.create(
+                workspace=workspace,
+                user=user,
+                role=role,
+            )
+        self.project = Project.objects.create(
+            workspace=self.workspace,
+            name='Rules',
+            key='RULES',
+            created_by=self.owner,
+        )
+        self.other_project = Project.objects.create(
+            workspace=self.other_workspace,
+            name='Other',
+            key='OTHER',
+            created_by=self.owner,
+        )
+        self.task = Task.objects.create(
+            project=self.project,
+            title='Original title',
+            description='Original description',
+            priority=Task.Priority.LOW,
+            status=Task.Status.TODO,
+            assigned_to=self.member,
+            created_by=self.admin,
+            due_date=timezone.now() + timedelta(days=3),
+        )
+        self.url = (
+            f'/api/workspaces/{self.workspace.id}/'
+            f'projects/{self.project.id}/tasks/{self.task.id}/'
+        )
+
+    def test_member_cannot_change_description_priority_or_due_date(self):
+        self.client.force_authenticate(user=self.member)
+        original_due_date = self.task.due_date
+
+        for payload in (
+            {'description': 'Changed'},
+            {'priority': Task.Priority.URGENT},
+            {'due_date': timezone.now() + timedelta(days=9)},
+        ):
+            response = self.client.patch(self.url, payload, format='json')
+            self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+        self.task.refresh_from_db()
+        self.assertEqual(self.task.description, 'Original description')
+        self.assertEqual(self.task.priority, Task.Priority.LOW)
+        self.assertEqual(self.task.due_date, original_due_date)
+
+    def test_owner_and_admin_can_edit_task_fields(self):
+        self.client.force_authenticate(user=self.owner)
+        response = self.client.patch(
+            self.url,
+            {
+                'title': 'Owner title',
+                'description': 'Owner description',
+                'priority': Task.Priority.HIGH,
+            },
+            format='json',
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.task.refresh_from_db()
+        self.assertEqual(self.task.title, 'Owner title')
+        self.assertEqual(self.task.description, 'Owner description')
+        self.assertEqual(self.task.priority, Task.Priority.HIGH)
+
+        self.client.force_authenticate(user=self.admin)
+        response = self.client.patch(
+            self.url,
+            {'title': 'Admin title'},
+            format='json',
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.task.refresh_from_db()
+        self.assertEqual(self.task.title, 'Admin title')
+
+    def test_no_role_can_move_task_to_another_project(self):
+        self.client.force_authenticate(user=self.owner)
+        response = self.client.patch(
+            self.url,
+            {'project': self.other_project.id},
+            format='json',
+        )
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.task.refresh_from_db()
+        self.assertEqual(self.task.project_id, self.project.id)
+
+    def test_status_change_notifies_creator_and_assignee_once_each(self):
+        self.client.force_authenticate(user=self.owner)
+        response = self.client.patch(
+            self.url,
+            {'status': Task.Status.IN_PROGRESS},
+            format='json',
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        notifications = Notification.objects.filter(
+            verb=Notification.Verb.TASK_STATUS_CHANGED,
+            task=self.task,
+        )
+        self.assertEqual(
+            set(notifications.values_list('recipient_id', flat=True)),
+            {self.member.id, self.admin.id},
+        )
+        self.assertEqual(notifications.count(), 2)
+
+    def test_status_change_without_assignee_notifies_only_creator(self):
+        self.task.assigned_to = None
+        self.task.save(update_fields=['assigned_to'])
+        self.client.force_authenticate(user=self.owner)
+
+        response = self.client.patch(
+            self.url,
+            {'status': Task.Status.DONE},
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            list(
+                Notification.objects.filter(
+                    verb=Notification.Verb.TASK_STATUS_CHANGED,
+                ).values_list('recipient_id', flat=True)
+            ),
+            [self.admin.id],
+        )
+
+    def test_deleting_task_keeps_notification_with_null_links(self):
+        comment = Comment.objects.create(
+            task=self.task,
+            user=self.member,
+            content='Keep me referenced',
+        )
+        notification = Notification.objects.create(
+            recipient=self.owner,
+            actor=self.member,
+            verb=Notification.Verb.COMMENT_ADDED,
+            task=self.task,
+            comment=comment,
+        )
+
+        self.client.force_authenticate(user=self.owner)
+        response = self.client.delete(self.url)
+
+        self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
+        self.assertFalse(Comment.objects.filter(pk=comment.pk).exists())
+        notification.refresh_from_db()
+        self.assertIsNone(notification.task_id)
+        self.assertIsNone(notification.comment_id)
+
+    def test_task_list_orders_equal_created_at_by_id(self):
+        shared_time = timezone.now()
+        first = Task.objects.create(
+            project=self.project,
+            title='First',
+            created_by=self.owner,
+        )
+        second = Task.objects.create(
+            project=self.project,
+            title='Second',
+            created_by=self.owner,
+        )
+        Task.objects.filter(pk__in=[first.pk, second.pk, self.task.pk]).update(
+            created_at=shared_time,
+        )
+        self.client.force_authenticate(user=self.member)
+
+        response = self.client.get(
+            f'/api/workspaces/{self.workspace.id}/'
+            f'projects/{self.project.id}/tasks/'
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            [item['id'] for item in response.data['results']],
+            sorted([self.task.id, first.id, second.id]),
+        )
+
+    def test_permissions_reject_outsider_without_relying_on_queryset(self):
+        from rest_framework.test import APIRequestFactory
+
+        from tasks.permissions import IsTaskWorkspaceAccess
+
+        request = APIRequestFactory().get('/')
+        request.user = self.outsider
+        self.assertFalse(
+            IsTaskWorkspaceAccess().has_object_permission(
+                request,
+                None,
+                self.task,
+            )
+        )
+
+    def test_member_cannot_change_unassigned_task(self):
+        self.task.assigned_to = None
+        self.task.save(update_fields=['assigned_to'])
+        self.client.force_authenticate(user=self.member)
+
+        response = self.client.patch(
+            self.url,
+            {'status': Task.Status.DONE},
+            format='json',
+        )
+
+        self.task.refresh_from_db()
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertEqual(self.task.status, Task.Status.TODO)
+
+    def test_owner_cannot_assign_user_without_membership(self):
+        former = User.objects.create_user(
+            username='former_member',
+            password='TestPassword123!',
+        )
+        membership = WorkspaceMembership.objects.create(
+            workspace=self.workspace,
+            user=former,
+            role=WorkspaceMembership.Role.MEMBER,
+        )
+        membership.delete()
+        self.client.force_authenticate(user=self.owner)
+
+        response = self.client.patch(
+            self.url,
+            {'assigned_to': former.id},
+            format='json',
+        )
+
+        self.task.refresh_from_db()
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(self.task.assigned_to, self.member)

@@ -134,6 +134,43 @@ class TaskUpdateSerializer(serializers.ModelSerializer):
 
         return value
 
+    def validate(self, attrs):
+        if self.instance is not None and 'project' in self.initial_data:
+            incoming = self.initial_data.get('project')
+            if str(incoming) != str(self.instance.project_id):
+                raise serializers.ValidationError({
+                    'project': 'Task project cannot be changed.',
+                })
+
+        request = self.context.get('request')
+        workspace = self.context.get('workspace')
+        if request is None or workspace is None:
+            return attrs
+
+        membership = WorkspaceMembership.objects.filter(
+            workspace=workspace,
+            user=request.user,
+        ).first()
+        if (
+            membership is not None
+            and membership.role == WorkspaceMembership.Role.MEMBER
+        ):
+            blocked = [
+                field
+                for field in self.initial_data
+                if field != 'status'
+            ]
+            if blocked:
+                raise serializers.ValidationError({
+                    field: (
+                        'Members can only change the status of '
+                        'their assigned tasks.'
+                    )
+                    for field in blocked
+                })
+
+        return attrs
+
 
 class CommentSerializer(serializers.ModelSerializer):
     class Meta:

@@ -89,7 +89,10 @@ class TaskListView(generics.ListAPIView):
             workspace_id=self.kwargs['workspace_id'],
         )
 
-        return Task.objects.filter(project=project)
+        return Task.objects.filter(project=project).order_by(
+            'created_at',
+            'id',
+        )
 
 
 class TaskDetailView(generics.RetrieveUpdateDestroyAPIView):
@@ -147,17 +150,22 @@ class TaskDetailView(generics.RetrieveUpdateDestroyAPIView):
                 task=task,
             )
 
-        # Task status change notification
-        if (
-            old_status != new_status
-            and task.assigned_to is not None
-        ):
-            create_notification(
-                recipient=task.assigned_to,
-                actor=self.request.user,
-                verb=Notification.Verb.TASK_STATUS_CHANGED,
-                task=task,
-            )
+        if old_status != new_status:
+            recipients = []
+            if task.assigned_to_id:
+                recipients.append(task.assigned_to)
+            if (
+                task.created_by_id
+                and task.created_by_id != task.assigned_to_id
+            ):
+                recipients.append(task.created_by)
+            for recipient in recipients:
+                create_notification(
+                    recipient=recipient,
+                    actor=self.request.user,
+                    verb=Notification.Verb.TASK_STATUS_CHANGED,
+                    task=task,
+                )
 
 
 class TaskCreateView(generics.CreateAPIView):

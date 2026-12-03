@@ -14,23 +14,31 @@ class BaseTaskWorkspacePermission(BasePermission):
 
 class IsTaskWorkspaceUpdate(BaseTaskWorkspacePermission):
     def has_object_permission(self, request, view, obj):
-        if request.method in SAFE_METHODS:
-            return True
-
         membership = self.get_membership(request, obj)
+
+        if request.method in SAFE_METHODS:
+            return membership is not None
 
         if membership is None:
             return False
 
-        if membership.role not in [
+        if membership.role in [
             WorkspaceMembership.Role.OWNER,
             WorkspaceMembership.Role.ADMIN,
         ]:
-            if obj.assigned_to == request.user:
-                return True
+            return True
 
-            raise PermissionDenied("You do not have permission to update this task.")
+        if obj.assigned_to_id != request.user.id:
+            raise PermissionDenied(
+                "You do not have permission to update this task."
+            )
 
+        payload = getattr(request, 'data', {}) or {}
+        extra_fields = set(payload.keys()) - {'status'}
+        if extra_fields:
+            raise PermissionDenied(
+                "Members can only change the status of their assigned tasks."
+            )
 
         return True
 

@@ -2,6 +2,7 @@
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
+from django.urls import reverse
 from rest_framework import status
 from rest_framework.test import APITestCase
 
@@ -399,6 +400,46 @@ class WorkspaceDeleteAPITests(APITestCase):
         self.assertFalse(
             Workspace.objects.filter(id=self.workspace.id).exists()
         )
+
+    def test_deleting_workspace_removes_projects_tasks_and_comments(self):
+        from notifications.models import Notification
+        from projects.models import Project
+        from tasks.models import Comment, Task
+
+        project = Project.objects.create(
+            workspace=self.workspace,
+            name='Cascade',
+            key='CASC',
+            created_by=self.owner,
+        )
+        task = Task.objects.create(
+            project=project,
+            title='Cascade task',
+            created_by=self.owner,
+        )
+        comment = Comment.objects.create(
+            task=task,
+            user=self.member,
+            content='Cascade comment',
+        )
+        notification = Notification.objects.create(
+            recipient=self.admin,
+            actor=self.member,
+            verb=Notification.Verb.COMMENT_ADDED,
+            task=task,
+            comment=comment,
+        )
+
+        self.client.force_authenticate(user=self.owner)
+        response = self.client.delete(self.url)
+
+        self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
+        self.assertFalse(Project.objects.filter(pk=project.pk).exists())
+        self.assertFalse(Task.objects.filter(pk=task.pk).exists())
+        self.assertFalse(Comment.objects.filter(pk=comment.pk).exists())
+        notification.refresh_from_db()
+        self.assertIsNone(notification.task_id)
+        self.assertIsNone(notification.comment_id)
 
     def test_admin_cannot_delete_workspace(self):
         self.client.force_authenticate(user=self.admin)
@@ -1286,4 +1327,363 @@ class WorkspaceTransferOwnershipAPITests(APITestCase):
         self.assertEqual(
             self.member_membership.role,
             WorkspaceMembership.Role.MEMBER,
+        )
+
+
+class MembershipTaskUnassignTests(APITestCase):
+    def setUp(self):
+        from projects.models import Project
+        from tasks.models import Task
+
+        self.Project = Project
+        self.Task = Task
+        self.owner = User.objects.create_user(
+            username='unassign_owner',
+            password='TestPassword123!',
+        )
+        self.admin = User.objects.create_user(
+            username='unassign_admin',
+            password='TestPassword123!',
+        )
+        self.member = User.objects.create_user(
+            username='unassign_member',
+            password='TestPassword123!',
+        )
+        self.other_member = User.objects.create_user(
+            username='unassign_other',
+            password='TestPassword123!',
+        )
+        self.workspace = Workspace.objects.create(
+            name='Unassign Workspace',
+            created_by=self.owner,
+        )
+        self.other_workspace = Workspace.objects.create(
+            name='Other Unassign Workspace',
+            created_by=self.owner,
+        )
+        self.owner_membership = WorkspaceMembership.objects.create(
+            workspace=self.workspace,
+            user=self.owner,
+            role=WorkspaceMembership.Role.OWNER,
+        )
+        WorkspaceMembership.objects.create(
+            workspace=self.workspace,
+            user=self.admin,
+            role=WorkspaceMembership.Role.ADMIN,
+        )
+        self.member_membership = WorkspaceMembership.objects.create(
+            workspace=self.workspace,
+            user=self.member,
+            role=WorkspaceMembership.Role.MEMBER,
+        )
+        WorkspaceMembership.objects.create(
+            workspace=self.workspace,
+            user=self.other_member,
+            role=WorkspaceMembership.Role.MEMBER,
+        )
+        WorkspaceMembership.objects.create(
+            workspace=self.other_workspace,
+            user=self.owner,
+            role=WorkspaceMembership.Role.OWNER,
+        )
+        WorkspaceMembership.objects.create(
+            workspace=self.other_workspace,
+            user=self.member,
+            role=WorkspaceMembership.Role.MEMBER,
+        )
+        self.project = Project.objects.create(
+            workspace=self.workspace,
+            name='Main',
+            key='MAIN',
+            created_by=self.owner,
+        )
+        self.other_project = Project.objects.create(
+            workspace=self.other_workspace,
+            name='Other',
+            key='OTHR',
+            created_by=self.owner,
+        )
+        self.member_task = Task.objects.create(
+            project=self.project,
+            title='Member task',
+            assigned_to=self.member,
+            created_by=self.owner,
+        )
+        self.other_member_task = Task.objects.create(
+            project=self.project,
+            title='Other member task',
+            assigned_to=self.other_member,
+            created_by=self.owner,
+        )
+        self.other_workspace_task = Task.objects.create(
+            project=self.other_project,
+            title='Other workspace task',
+            assigned_to=self.member,
+            created_by=self.owner,
+        )
+
+    def test_leave_clears_only_this_workspace_assignments(self):
+        self.client.force_authenticate(user=self.member)
+        response = self.client.delete(
+            f'/api/workspaces/{self.workspace.id}/members/me/'
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
+        self.member_task.refresh_from_db()
+        self.other_member_task.refresh_from_db()
+        self.other_workspace_task.refresh_from_db()
+        self.assertIsNone(self.member_task.assigned_to_id)
+        self.assertEqual(self.other_member_task.assigned_to_id, self.other_member.id)
+        self.assertEqual(self.other_workspace_task.assigned_to_id, self.member.id)
+        self.assertTrue(self.Task.objects.filter(pk=self.member_task.pk).exists())
+
+    def test_owner_removal_clears_assignments(self):
+        self.client.force_authenticate(user=self.owner)
+        response = self.client.delete(
+            f'/api/workspaces/{self.workspace.id}/members/'
+            f'{self.member_membership.id}/'
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
+        self.member_task.refresh_from_db()
+        self.other_member_task.refresh_from_db()
+        self.other_workspace_task.refresh_from_db()
+        self.assertIsNone(self.member_task.assigned_to_id)
+        self.assertEqual(self.other_member_task.assigned_to_id, self.other_member.id)
+        self.assertEqual(self.other_workspace_task.assigned_to_id, self.member.id)
+
+    def test_admin_removal_clears_assignments(self):
+        self.client.force_authenticate(user=self.admin)
+        response = self.client.delete(
+            f'/api/workspaces/{self.workspace.id}/members/'
+            f'{self.member_membership.id}/'
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
+        self.member_task.refresh_from_db()
+        self.assertIsNone(self.member_task.assigned_to_id)
+        self.assertTrue(
+            self.Task.objects.filter(pk=self.member_task.pk).exists()
+        )
+
+    def test_failed_leave_does_not_leave_partial_unassignment(self):
+        self.client.force_authenticate(user=self.member)
+        with patch.object(
+            WorkspaceMembership,
+            'delete',
+            side_effect=RuntimeError('stop'),
+        ):
+            with self.assertRaises(RuntimeError):
+                self.client.delete(
+                    f'/api/workspaces/{self.workspace.id}/members/me/'
+                )
+
+        self.member_task.refresh_from_db()
+        self.assertEqual(self.member_task.assigned_to_id, self.member.id)
+        self.assertTrue(
+            WorkspaceMembership.objects.filter(
+                pk=self.member_membership.pk,
+            ).exists()
+        )
+
+
+class MembershipAdminDeleteTests(APITestCase):
+    def setUp(self):
+        from projects.models import Project
+        from tasks.models import Comment, Task
+
+        self.Task = Task
+        self.Comment = Comment
+        self.staff = User.objects.create_superuser(
+            username='membership_staff',
+            email='staff@example.com',
+            password='TestPassword123!',
+        )
+        self.member = User.objects.create_user(
+            username='admin_delete_member',
+            password='TestPassword123!',
+        )
+        self.other_member = User.objects.create_user(
+            username='admin_delete_other',
+            password='TestPassword123!',
+        )
+        self.workspace = Workspace.objects.create(
+            name='Admin Delete Workspace',
+            created_by=self.staff,
+        )
+        self.other_workspace = Workspace.objects.create(
+            name='Other Admin Workspace',
+            created_by=self.staff,
+        )
+        self.member_membership = WorkspaceMembership.objects.create(
+            workspace=self.workspace,
+            user=self.member,
+            role=WorkspaceMembership.Role.MEMBER,
+        )
+        self.other_member_membership = WorkspaceMembership.objects.create(
+            workspace=self.workspace,
+            user=self.other_member,
+            role=WorkspaceMembership.Role.MEMBER,
+        )
+        WorkspaceMembership.objects.create(
+            workspace=self.other_workspace,
+            user=self.member,
+            role=WorkspaceMembership.Role.MEMBER,
+        )
+        project = Project.objects.create(
+            workspace=self.workspace,
+            name='Main',
+            key='MAIN',
+            created_by=self.staff,
+        )
+        other_project = Project.objects.create(
+            workspace=self.other_workspace,
+            name='Other',
+            key='OTHR',
+            created_by=self.staff,
+        )
+        self.member_task = Task.objects.create(
+            project=project,
+            title='Member task',
+            assigned_to=self.member,
+            created_by=self.staff,
+        )
+        self.other_member_task = Task.objects.create(
+            project=project,
+            title='Other member task',
+            assigned_to=self.other_member,
+            created_by=self.staff,
+        )
+        self.other_workspace_task = Task.objects.create(
+            project=other_project,
+            title='Other workspace task',
+            assigned_to=self.member,
+            created_by=self.staff,
+        )
+        self.comment = Comment.objects.create(
+            task=self.member_task,
+            user=self.member,
+            content='Keep this comment',
+        )
+        self.client.force_login(self.staff)
+
+    def test_admin_delete_clears_only_this_workspace_assignments(self):
+        url = reverse(
+            'admin:workspaces_workspacemembership_delete',
+            args=[self.member_membership.pk],
+        )
+
+        response = self.client.post(url, {'post': 'yes'})
+
+        self.assertEqual(response.status_code, status.HTTP_302_FOUND)
+        self.assertFalse(
+            WorkspaceMembership.objects.filter(
+                pk=self.member_membership.pk,
+            ).exists()
+        )
+        self.member_task.refresh_from_db()
+        self.other_member_task.refresh_from_db()
+        self.other_workspace_task.refresh_from_db()
+        self.comment.refresh_from_db()
+        self.assertIsNone(self.member_task.assigned_to_id)
+        self.assertEqual(
+            self.other_member_task.assigned_to_id,
+            self.other_member.id,
+        )
+        self.assertEqual(
+            self.other_workspace_task.assigned_to_id,
+            self.member.id,
+        )
+        self.assertTrue(self.Task.objects.filter(pk=self.member_task.pk).exists())
+        self.assertEqual(self.comment.content, 'Keep this comment')
+
+    def test_admin_bulk_delete_clears_assignments_for_selected_members(self):
+        url = reverse('admin:workspaces_workspacemembership_changelist')
+
+        response = self.client.post(
+            url,
+            {
+                'action': 'delete_selected',
+                'post': 'yes',
+                '_selected_action': [
+                    self.member_membership.pk,
+                    self.other_member_membership.pk,
+                ],
+            },
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_302_FOUND)
+        self.assertFalse(
+            WorkspaceMembership.objects.filter(
+                pk__in=[
+                    self.member_membership.pk,
+                    self.other_member_membership.pk,
+                ],
+            ).exists()
+        )
+        self.member_task.refresh_from_db()
+        self.other_member_task.refresh_from_db()
+        self.other_workspace_task.refresh_from_db()
+        self.assertIsNone(self.member_task.assigned_to_id)
+        self.assertIsNone(self.other_member_task.assigned_to_id)
+        self.assertEqual(
+            self.other_workspace_task.assigned_to_id,
+            self.member.id,
+        )
+        self.assertTrue(self.Comment.objects.filter(pk=self.comment.pk).exists())
+
+    def test_failed_admin_delete_rolls_back_unassignment(self):
+        url = reverse(
+            'admin:workspaces_workspacemembership_delete',
+            args=[self.member_membership.pk],
+        )
+        with patch(
+            'django.contrib.admin.options.ModelAdmin.delete_model',
+            side_effect=RuntimeError('stop'),
+        ):
+            with self.assertRaises(RuntimeError):
+                self.client.post(url, {'post': 'yes'})
+
+        self.member_task.refresh_from_db()
+        self.assertEqual(self.member_task.assigned_to_id, self.member.id)
+        self.assertTrue(
+            WorkspaceMembership.objects.filter(
+                pk=self.member_membership.pk,
+            ).exists()
+        )
+
+    def test_failed_admin_bulk_delete_rolls_back_every_unassignment(self):
+        url = reverse('admin:workspaces_workspacemembership_changelist')
+        with patch(
+            'django.contrib.admin.options.ModelAdmin.delete_queryset',
+            side_effect=RuntimeError('stop'),
+        ):
+            with self.assertRaises(RuntimeError):
+                self.client.post(
+                    url,
+                    {
+                        'action': 'delete_selected',
+                        'post': 'yes',
+                        '_selected_action': [
+                            self.member_membership.pk,
+                            self.other_member_membership.pk,
+                        ],
+                    },
+                )
+
+        self.member_task.refresh_from_db()
+        self.other_member_task.refresh_from_db()
+        self.assertEqual(self.member_task.assigned_to_id, self.member.id)
+        self.assertEqual(
+            self.other_member_task.assigned_to_id,
+            self.other_member.id,
+        )
+        self.assertEqual(
+            WorkspaceMembership.objects.filter(
+                pk__in=[
+                    self.member_membership.pk,
+                    self.other_member_membership.pk,
+                ],
+            ).count(),
+            2,
         )

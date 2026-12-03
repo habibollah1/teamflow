@@ -1,6 +1,9 @@
 
 from django.contrib import admin
+from django.db import transaction
+
 from .models import Workspace, WorkspaceMembership
+from .views import clear_assigned_tasks_for_membership
 
 
 @admin.register(Workspace)
@@ -16,3 +19,14 @@ class WorkspaceMembershipAdmin(admin.ModelAdmin):
     list_filter = ('role',)
     search_fields = ('workspace__name', 'user__username', 'user__email')
     readonly_fields = ('joined_at',)
+
+    def delete_model(self, request, obj):
+        with transaction.atomic():
+            clear_assigned_tasks_for_membership(obj)
+            super().delete_model(request, obj)
+
+    def delete_queryset(self, request, queryset):
+        with transaction.atomic():
+            for membership in queryset:
+                clear_assigned_tasks_for_membership(membership)
+            super().delete_queryset(request, queryset)

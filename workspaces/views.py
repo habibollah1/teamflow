@@ -6,7 +6,15 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework.exceptions import PermissionDenied
 
+from tasks.models import Task
 from .models import Workspace, WorkspaceMembership
+
+
+def clear_assigned_tasks_for_membership(membership):
+    Task.objects.filter(
+        assigned_to_id=membership.user_id,
+        project__workspace_id=membership.workspace_id,
+    ).update(assigned_to=None)
 from .serializers import (
     WorkspaceMemberAddSerializer,
     WorkspaceMembershipSerializer,
@@ -176,7 +184,7 @@ class WorkspaceMemberRemoveView(generics.DestroyAPIView):
             )
 
         if requester_role == WorkspaceMembership.Role.OWNER:
-            instance.delete()
+            self._delete_membership(instance)
             return
 
         if requester_role == WorkspaceMembership.Role.ADMIN:
@@ -185,12 +193,17 @@ class WorkspaceMemberRemoveView(generics.DestroyAPIView):
                     "Admins can only remove regular members."
                 )
 
-            instance.delete()
+            self._delete_membership(instance)
             return
 
         raise PermissionDenied(
             "You do not have permission to remove members."
         )
+
+    def _delete_membership(self, instance):
+        with transaction.atomic():
+            clear_assigned_tasks_for_membership(instance)
+            instance.delete()
 
 
 class WorkspaceLeaveView(APIView):
@@ -209,6 +222,7 @@ class WorkspaceLeaveView(APIView):
                 "Owners must transfer ownership before leaving."
             )
 
+        clear_assigned_tasks_for_membership(membership)
         membership.delete()
 
         return Response(status=status.HTTP_204_NO_CONTENT)

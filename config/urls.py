@@ -21,6 +21,7 @@ urlpatterns = [
     path('api/', include('projects.urls')),
     path('api/', include('tasks.urls')),
     path('api/notifications/', include('notifications.urls')),
+    path('api/', include('attachments.urls')),
 
     # API Documentation
     path('api/schema/', SpectacularAPIView.as_view(), name='schema'),

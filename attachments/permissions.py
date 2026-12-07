@@ -1,8 +1,5 @@
 from rest_framework.permissions import BasePermission, SAFE_METHODS
-from rest_framework.exceptions import PermissionDenied
 
-from attachments.models import Attachment
-from projects.models import Project
 from workspaces.models import WorkspaceMembership
 
 

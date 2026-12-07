@@ -24,4 +24,9 @@ urlpatterns = [
         workspace_attachment_detail,
         name='workspace-attachment-detail',
     ),
+    path(
+        "workspaces/<int:workspace_id>/attachments/<int:pk>/download/",
+        AttachmentViewSet.as_view({"get": "download"}),
+        name="workspace-attachment-download",
+        ),
 ]

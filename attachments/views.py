@@ -4,6 +4,7 @@ from rest_framework.permissions import IsAuthenticated
 from django.shortcuts import get_object_or_404
 from rest_framework.response import Response
 from rest_framework import status
+from django.http import FileResponse
 
 from workspaces.models import Workspace
 from .serializers import AttachmentSerializer, AttachmentUploadSerializer
@@ -64,4 +65,16 @@ class AttachmentViewSet(ModelViewSet):
         return Response(
             response_serializer.data,
             status=status.HTTP_201_CREATED,
+        )
+
+    def download(self, request, *args, **kwargs):
+        attachment = self.get_object()
+
+        file = attachment.file.open('rb')
+
+        return FileResponse(
+            file,
+            as_attachment=True,
+            filename=attachment.original_name,
+            content_type=attachment.content_type or 'application/octet-stream',
         )

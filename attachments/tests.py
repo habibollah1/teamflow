@@ -182,10 +182,11 @@ class WorkspaceAttachmentDownloadTests(APITestCase):
 
         file_name = self.attachment.file.name
 
-        response = self.client.delete(
-            f"/api/workspaces/{self.workspace.id}/"
-            f"attachments/{self.attachment.id}/"
-        )
+        with self.captureOnCommitCallbacks(execute=True):
+            response = self.client.delete(
+                f"/api/workspaces/{self.workspace.id}/"
+                f"attachments/{self.attachment.id}/"
+            )
 
         self.assertEqual(
             response.status_code,
@@ -201,7 +202,6 @@ class WorkspaceAttachmentDownloadTests(APITestCase):
         self.assertFalse(
             self.attachment.file.storage.exists(file_name)
         )
-
 
 
 class ProjectAndTaskAttachmentTests(APITestCase):
@@ -352,9 +352,10 @@ class ProjectAndTaskAttachmentTests(APITestCase):
 
         self.client.force_authenticate(user=self.member)
 
-        delete_response = self.client.delete(
-            f"{self.task_url}{attachment.id}/"
-        )
+        with self.captureOnCommitCallbacks(execute=True):
+            delete_response = self.client.delete(
+                f"{self.task_url}{attachment.id}/"
+            )
 
         self.assertEqual(
             delete_response.status_code,
@@ -413,9 +414,10 @@ class ProjectAndTaskAttachmentTests(APITestCase):
 
                 self.client.force_authenticate(user=user)
 
-                delete_response = self.client.delete(
-                    f"{self.task_url}{attachment.id}/"
-                )
+                with self.captureOnCommitCallbacks(execute=True):
+                    delete_response = self.client.delete(
+                        f"{self.task_url}{attachment.id}/"
+                    )
 
                 self.assertEqual(
                     delete_response.status_code,
@@ -423,7 +425,9 @@ class ProjectAndTaskAttachmentTests(APITestCase):
                 )
 
                 self.assertFalse(
-                    Attachment.objects.filter(id=attachment.id).exists()
+                    Attachment.objects.filter(
+                        id=attachment.id
+                    ).exists()
                 )
 
                 self.assertFalse(
@@ -617,9 +621,10 @@ class ProjectAndTaskAttachmentTests(APITestCase):
 
         self.client.force_authenticate(user=self.member)
 
-        response = self.client.delete(
-            f"{self.project_url}{attachment.id}/"
-        )
+        with self.captureOnCommitCallbacks(execute=True):
+            response = self.client.delete(
+                f"{self.project_url}{attachment.id}/"
+            )
 
         self.assertEqual(
             response.status_code,
@@ -718,6 +723,81 @@ class AttachmentCascadeFileCleanupTests(APITestCase):
         self.assertFalse(
             attachment.file.storage.exists(attachment.file.name)
         )
+
+    def test_deleting_task_removes_its_attachment_file(self):
+        attachment = self.create_attachment(
+            "task",
+            self.task,
+        )
+
+        with self.captureOnCommitCallbacks(execute=True):
+            self.task.delete()
+
+        self.assertFalse(
+            Attachment.objects.filter(id=attachment.id).exists()
+        )
+
+        self.assert_file_deleted(attachment)
+
+    def test_deleting_project_removes_project_and_task_files(self):
+        project_attachment = self.create_attachment(
+            "project",
+            self.project,
+        )
+
+        task_attachment = self.create_attachment(
+            "task",
+            self.task,
+        )
+
+        with self.captureOnCommitCallbacks(execute=True):
+            self.project.delete()
+
+        self.assertFalse(
+            Attachment.objects.filter(
+                id__in=[
+                    project_attachment.id,
+                    task_attachment.id,
+                ]
+            ).exists()
+        )
+
+        self.assert_file_deleted(project_attachment)
+        self.assert_file_deleted(task_attachment)
+
+    def test_deleting_workspace_removes_all_related_files(self):
+        workspace_attachment = self.create_attachment(
+            "workspace",
+            self.workspace,
+        )
+
+        project_attachment = self.create_attachment(
+            "project",
+            self.project,
+        )
+
+        task_attachment = self.create_attachment(
+            "task",
+            self.task,
+        )
+
+        with self.captureOnCommitCallbacks(execute=True):
+            self.workspace.delete()
+
+        self.assertFalse(
+            Attachment.objects.filter(
+                id__in=[
+                    workspace_attachment.id,
+                    project_attachment.id,
+                    task_attachment.id,
+                ]
+            ).exists()
+        )
+
+        self.assert_file_deleted(workspace_attachment)
+        self.assert_file_deleted(project_attachment)
+        self.assert_file_deleted(task_attachment)
+
 
 
 class AttachmentAdditionalBehaviorTests(APITestCase):

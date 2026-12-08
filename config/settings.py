@@ -49,7 +49,7 @@ INSTALLED_APPS = [
     'tasks',
     'workspaces',
     'notifications',
-    'attachments',
+    'attachments.apps.AttachmentsConfig',
 ]
 
 MIDDLEWARE = [

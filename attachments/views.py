@@ -111,10 +111,6 @@ class AttachmentViewSet(ModelViewSet):
     def perform_create(self, serializer):
         serializer.save()
 
-    def perform_destroy(self, instance):
-        instance.file.delete(save=False)
-        instance.delete()
-
     def create(self, request, *args, **kwargs):
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)

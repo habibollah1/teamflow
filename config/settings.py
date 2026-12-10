@@ -44,7 +44,7 @@ INSTALLED_APPS = [
     'django_filters',
     'drf_spectacular',
 
-    'accounts',
+    'accounts.apps.AccountsConfig',
     'projects',
     'tasks',
     'workspaces',
@@ -156,6 +156,9 @@ SIMPLE_JWT = {
 
 DJOSER = {
     'LOGIN_FIELD': 'username',
+    'SERIALIZERS': {
+        'user_create': 'accounts.serializers.UserCreateSerializer',
+    },
 }
 
 
@@ -202,3 +205,7 @@ MEDIA_ROOT = BASE_DIR / "media"
 # https://docs.djangoproject.com/en/5.2/ref/settings/#default-auto-field
 
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
+
+EMAIL_BACKEND = 'django.core.mail.backends.console.EmailBackend'
+
+DEFAULT_FROM_EMAIL = 'TeamFlow <noreply@teamflow.local>'

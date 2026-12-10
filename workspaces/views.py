@@ -5,6 +5,11 @@ from django.shortcuts import get_object_or_404
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework.exceptions import PermissionDenied
+from drf_spectacular.utils import (
+    extend_schema,
+    extend_schema_view,
+    OpenApiResponse,
+)
 
 from tasks.models import Task
 from .models import Workspace, WorkspaceMembership
@@ -25,17 +30,37 @@ from .serializers import (
 from .permissions import IsWorkspaceOwnerOrAdmin
 
 
+@extend_schema(
+    summary='List my workspaces',
+    description='Returns all workspaces where the authenticated user is a member.',
+    tags=['Workspaces'],
+)
 class WorkspaceListView(generics.ListAPIView):
 
     serializer_class = WorkspaceSerializer
     permission_classes = [IsAuthenticated]
 
     def get_queryset(self):
+        if getattr(self, 'swagger_fake_view', False):
+            return Workspace.objects.none()
+
         return Workspace.objects.filter(
             memberships__user=self.request.user
         )
 
 
+@extend_schema(
+    summary='Create workspace',
+    description=(
+        'Creates a new workspace. '
+        'The authenticated user automatically becomes its owner.'
+    ),
+    tags=['Workspaces'],
+    responses={
+        201: WorkspaceSerializer,
+        400: OpenApiResponse(description='Invalid workspace data.'),
+    },
+)
 class WorkspaceCreateView(generics.CreateAPIView):
 
     serializer_class = WorkspaceCreateSerializer
@@ -54,6 +79,11 @@ class WorkspaceCreateView(generics.CreateAPIView):
         )
 
 
+@extend_schema(
+    summary='Retrieve workspace',
+    description='Returns details of a workspace where the user is a member.',
+    tags=['Workspaces'],
+)
 class WorkspaceDetailView(generics.RetrieveAPIView):
 
     serializer_class = WorkspaceSerializer
@@ -65,6 +95,15 @@ class WorkspaceDetailView(generics.RetrieveAPIView):
         )
 
 
+@extend_schema(
+    summary='Update workspace',
+    description='Only workspace owners and admins can update workspace details.',
+    tags=['Workspaces'],
+    responses={
+        200: WorkspaceSerializer,
+        403: OpenApiResponse(description='Only owners and admins can update the workspace.'),
+    },
+)
 class WorkspaceUpdateView(generics.UpdateAPIView):
 
     serializer_class = WorkspaceSerializer
@@ -76,6 +115,15 @@ class WorkspaceUpdateView(generics.UpdateAPIView):
         )
 
 
+@extend_schema(
+    summary='Delete workspace',
+    description='Only the workspace owner can delete the workspace.',
+    tags=['Workspaces'],
+    responses={
+        204: None,
+        403: OpenApiResponse(description='Only the workspace owner can delete it.'),
+    },
+)
 class WorkspaceDeleteView(generics.DestroyAPIView):
 
     serializer_class = WorkspaceSerializer
@@ -88,12 +136,20 @@ class WorkspaceDeleteView(generics.DestroyAPIView):
         )
 
 
+@extend_schema(
+    summary='List workspace members',
+    description='Returns all members of a workspace. Only workspace members can access this endpoint.',
+    tags=['Workspace Members'],
+)
 class WorkspaceMemberListView(generics.ListAPIView):
 
     serializer_class = WorkspaceMembershipSerializer
     permission_classes = [IsAuthenticated]
 
     def get_queryset(self):
+        if getattr(self, 'swagger_fake_view', False):
+            return WorkspaceMembership.objects.none()
+
         workspace = get_object_or_404(
             Workspace.objects.filter(memberships__user=self.request.user),
             pk=self.kwargs['pk'],
@@ -105,12 +161,31 @@ class WorkspaceMemberListView(generics.ListAPIView):
 
 
 
+@extend_schema(
+    summary='Add workspace member',
+    description=(
+        'Adds an existing user to the workspace. '
+        'The user is assigned the MEMBER role automatically. '
+        'Only workspace owners and admins can perform this operation.'
+    ),
+    request=WorkspaceMemberAddSerializer,
+    responses={
+        201: WorkspaceMembershipSerializer,
+        400: OpenApiResponse(description='User does not exist or is already a member.'),
+        403: OpenApiResponse(description='Insufficient permissions.'),
+    },
+    tags=['Workspace Members'],
+)
 class WorkspaceMemberAddView(APIView):
     permission_classes = [
         IsAuthenticated,
         IsWorkspaceOwnerOrAdmin,
     ]
 
+    @extend_schema(
+        request=WorkspaceMemberAddSerializer,
+        responses={201: WorkspaceMembershipSerializer},
+    )
     def post(self, request, pk):
         workspace = get_object_or_404(
             Workspace.objects.filter(
@@ -140,14 +215,32 @@ class WorkspaceMemberAddView(APIView):
         )
 
 
+@extend_schema(
+    summary='Remove workspace member',
+    description=(
+        'Removes a member from the workspace. '
+        'Owners can remove admins and regular members. '
+        'Admins can only remove regular members. '
+        'Users cannot remove themselves through this endpoint.'
+    ),
+    responses={
+        204: None,
+        403: OpenApiResponse(description='Insufficient permissions.'),
+    },
+    tags=['Workspace Members'],
+)
 class WorkspaceMemberRemoveView(generics.DestroyAPIView):
     permission_classes = [IsAuthenticated]
+    serializer_class = WorkspaceMembershipSerializer
 
     queryset = WorkspaceMembership.objects.all()
 
     lookup_url_kwarg = "membership_id"
 
     def get_queryset(self):
+        if getattr(self, 'swagger_fake_view', False):
+            return WorkspaceMembership.objects.none()
+
         workspace_id = self.kwargs["workspace_id"]
 
         requester_membership = get_object_or_404(
@@ -206,9 +299,26 @@ class WorkspaceMemberRemoveView(generics.DestroyAPIView):
             instance.delete()
 
 
+@extend_schema(
+    summary='Leave workspace',
+    description=(
+        'Allows the authenticated user to leave a workspace. '
+        'The workspace owner must transfer ownership before leaving.'
+    ),
+    request=None,
+    responses={
+        204: None,
+        403: OpenApiResponse(description='Workspace owners must transfer ownership first.'),
+    },
+    tags=['Workspace Members'],
+)
 class WorkspaceLeaveView(APIView):
     permission_classes = [IsAuthenticated]
 
+    @extend_schema(
+        request=None,
+        responses={204: None},
+    )
     @transaction.atomic
     def delete(self, request, workspace_id):
         membership = get_object_or_404(
@@ -228,9 +338,28 @@ class WorkspaceLeaveView(APIView):
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
+@extend_schema(
+    summary='Transfer workspace ownership',
+    description=(
+        'Transfers workspace ownership to another existing workspace member. '
+        'The new owner must currently have the ADMIN or MEMBER role. '
+        'The previous owner becomes a regular MEMBER.'
+    ),
+    request=WorkspaceTransferOwnershipSerializer,
+    responses={
+        200: WorkspaceMembershipSerializer,
+        400: OpenApiResponse(description='Invalid or ineligible new owner.'),
+        403: OpenApiResponse(description='Only the current owner can transfer ownership.'),
+    },
+    tags=['Workspace Members'],
+)
 class WorkspaceTransferOwnershipView(APIView):
     permission_classes = [IsAuthenticated]
 
+    @extend_schema(
+        request=WorkspaceTransferOwnershipSerializer,
+        responses={200: WorkspaceMembershipSerializer},
+    )
     @transaction.atomic
     def post(self, request, workspace_id):
         workspace = get_object_or_404(

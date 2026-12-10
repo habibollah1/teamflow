@@ -1,6 +1,6 @@
 from rest_framework.exceptions import PermissionDenied
 from django.shortcuts import get_object_or_404
-from rest_framework import generics
+from rest_framework import generics, serializers
 from rest_framework.permissions import IsAuthenticated
 from django_filters.rest_framework import DjangoFilterBackend
 from rest_framework.filters import SearchFilter, OrderingFilter
@@ -10,6 +10,13 @@ from rest_framework.views import APIView
 from rest_framework.response import Response
 from notifications.models import Notification
 from notifications.services import create_notification
+from drf_spectacular.utils import (
+    extend_schema,
+    extend_schema_view,
+    inline_serializer,
+    OpenApiParameter,
+    OpenApiResponse,
+)
 
 from projects.models import Project
 from .paginations import TaskPagination
@@ -19,9 +26,34 @@ from .serializers import CommentSerializer, TaskCreateSerializer, TaskDetailSeri
 from workspaces.models import WorkspaceMembership
 
 
+TaskStatisticsSerializer = inline_serializer(
+    name='TaskStatistics',
+    fields={
+        'total_tasks': serializers.IntegerField(),
+        'todo': serializers.IntegerField(),
+        'in_progress': serializers.IntegerField(),
+        'review': serializers.IntegerField(),
+        'done': serializers.IntegerField(),
+        'overdue': serializers.IntegerField(),
+    },
+)
+
 class TaskStatisticsView(APIView):
     permission_classes = [IsAuthenticated]
 
+    @extend_schema(
+        summary='Get task statistics',
+        description=(
+            'Returns task counts for a project, including total tasks, '
+            'tasks by status, and overdue tasks.'
+        ),
+        request=None,
+        responses={
+            200: TaskStatisticsSerializer,
+            404: OpenApiResponse(description='Project not found.'),
+        },
+        tags=['Tasks'],
+    )
     def get(self, request, workspace_id, project_id):
         project = get_object_or_404(
             Project.objects.filter(
@@ -67,6 +99,56 @@ class TaskStatisticsView(APIView):
         return Response(statistics)
 
 
+@extend_schema_view(
+    get=extend_schema(
+        summary='List project tasks',
+        description=(
+            'Returns paginated tasks belonging to a project. '
+            'Supports filtering by status, priority and assigned user, '
+            'searching by title and description, and ordering by '
+            'creation date, due date or title.'
+        ),
+        parameters=[
+            OpenApiParameter(
+                name='status',
+                description='Filter tasks by status.',
+                required=False,
+                type=str,
+            ),
+            OpenApiParameter(
+                name='priority',
+                description='Filter tasks by priority.',
+                required=False,
+                type=str,
+            ),
+            OpenApiParameter(
+                name='assigned_to',
+                description='Filter tasks by assigned user ID.',
+                required=False,
+                type=int,
+            ),
+            OpenApiParameter(
+                name='search',
+                description='Search in task title and description.',
+                required=False,
+                type=str,
+            ),
+            OpenApiParameter(
+                name='ordering',
+                description=(
+                    'Order by created_at, due_date or title. '
+                    'Prefix with - for descending order.'
+                ),
+                required=False,
+                type=str,
+            ),
+        ],
+        responses={
+            200: TaskListSerializer(many=True),
+        },
+        tags=['Tasks'],
+    ),
+)
 class TaskListView(generics.ListAPIView):
     serializer_class = TaskListSerializer
     permission_classes = [IsAuthenticated]
@@ -81,6 +163,9 @@ class TaskListView(generics.ListAPIView):
     ordering_fields = ['created_at', 'due_date', 'title']
 
     def get_queryset(self):
+        if getattr(self, 'swagger_fake_view', False):
+            return Task.objects.none()
+
         project = get_object_or_404(
             Project.objects.filter(
                 workspace__memberships__user=self.request.user,
@@ -95,6 +180,38 @@ class TaskListView(generics.ListAPIView):
         )
 
 
+@extend_schema_view(
+    get=extend_schema(
+        summary='Retrieve task details',
+        responses={200: TaskDetailSerializer},
+        tags=['Tasks'],
+    ),
+    patch=extend_schema(
+        summary='Update a task',
+        description=(
+            'Updates task fields. Workspace owners and admins can update '
+            'all editable fields. Members can only change the status '
+            'of tasks assigned to them.'
+        ),
+        request=TaskUpdateSerializer,
+        responses={
+            200: TaskUpdateSerializer,
+            400: OpenApiResponse(description='Invalid task data.'),
+            403: OpenApiResponse(description='Permission denied.'),
+        },
+        tags=['Tasks'],
+    ),
+    delete=extend_schema(
+        summary='Delete a task',
+        description='Only workspace owners and admins can delete tasks.',
+        request=None,
+        responses={
+            204: None,
+            403: OpenApiResponse(description='Permission denied.'),
+        },
+        tags=['Tasks'],
+    ),
+)
 class TaskDetailView(generics.RetrieveUpdateDestroyAPIView):
     http_method_names = ['get', 'patch', 'head', 'options', 'delete']
     serializer_class = TaskDetailSerializer
@@ -168,6 +285,23 @@ class TaskDetailView(generics.RetrieveUpdateDestroyAPIView):
                 )
 
 
+@extend_schema_view(
+    post=extend_schema(
+        summary='Create a task',
+        description=(
+            'Creates a task in the specified project. '
+            'Only workspace owners and admins can create tasks. '
+            'The assigned user must be a member of the workspace.'
+        ),
+        request=TaskCreateSerializer,
+        responses={
+            201: TaskCreateSerializer,
+            400: OpenApiResponse(description='Invalid task data.'),
+            403: OpenApiResponse(description='Permission denied.'),
+        },
+        tags=['Tasks'],
+    ),
+)
 class TaskCreateView(generics.CreateAPIView):
     serializer_class = TaskCreateSerializer
     permission_classes = [IsAuthenticated]
@@ -216,6 +350,24 @@ class TaskCreateView(generics.CreateAPIView):
             )
 
 
+@extend_schema_view(
+    get=extend_schema(
+        summary='List task comments',
+        description='Returns comments belonging to a task.',
+        responses={200: CommentSerializer(many=True)},
+        tags=['Task Comments'],
+    ),
+    post=extend_schema(
+        summary='Add a comment',
+        description='Adds a comment to a task.',
+        request=WriteCommentSerializer,
+        responses={
+            201: CommentSerializer,
+            400: OpenApiResponse(description='Comment content is invalid.'),
+        },
+        tags=['Task Comments'],
+    ),
+)
 class CommentListCreateView(generics.ListCreateAPIView):
     serializer_class = CommentSerializer
     permission_classes = [IsAuthenticated]
@@ -230,6 +382,9 @@ class CommentListCreateView(generics.ListCreateAPIView):
             ))
 
     def get_queryset(self):
+        if getattr(self, 'swagger_fake_view', False):
+            return Comment.objects.none()
+
         task = self.get_task()
 
         return Comment.objects.filter(task=task)
@@ -254,6 +409,36 @@ class CommentListCreateView(generics.ListCreateAPIView):
         )
 
 
+@extend_schema_view(
+    get=extend_schema(
+        summary='Retrieve a comment',
+        responses={200: CommentSerializer},
+        tags=['Task Comments'],
+    ),
+    patch=extend_schema(
+        summary='Update a comment',
+        description='Only the comment author can edit their comment.',
+        request=WriteCommentSerializer,
+        responses={
+            200: CommentSerializer,
+            403: OpenApiResponse(description='Permission denied.'),
+        },
+        tags=['Task Comments'],
+    ),
+    delete=extend_schema(
+        summary='Delete a comment',
+        description=(
+            'The comment author can delete their own comment. '
+            'Workspace owners and admins can delete any comment.'
+        ),
+        request=None,
+        responses={
+            204: None,
+            403: OpenApiResponse(description='Permission denied.'),
+        },
+        tags=['Task Comments'],
+    ),
+)
 class CommentDetailView(generics.RetrieveUpdateDestroyAPIView):
     http_method_names = ['head', 'get', 'options', 'patch', 'delete']
     serializer_class = CommentSerializer

@@ -1,5 +1,4 @@
 from datetime import timedelta
-
 from django.contrib.auth import get_user_model
 from django.contrib.auth.tokens import default_token_generator
 from django.urls import reverse
@@ -9,6 +8,10 @@ from rest_framework.test import APITestCase
 from rest_framework_simplejwt.settings import api_settings
 from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken
 from rest_framework_simplejwt.tokens import RefreshToken
+from unittest.mock import patch
+from django.core.files.uploadedfile import SimpleUploadedFile
+from io import BytesIO
+from PIL import Image
 
 
 User = get_user_model()
@@ -377,9 +380,9 @@ class ExistingAuthRouteTests(APITestCase):
         self.assertEqual(profile.data['username'], self.user.username)
 
     def test_djoser_user_and_jwt_route_names_still_resolve(self):
-        self.assertEqual(reverse('jwt-create'), '/auth/jwt/create')
-        self.assertEqual(reverse('jwt-refresh'), '/auth/jwt/refresh')
-        self.assertEqual(reverse('jwt-verify'), '/auth/jwt/verify')
+        self.assertEqual(reverse('jwt-create'), '/auth/jwt/create/')
+        self.assertEqual(reverse('jwt-refresh'), '/auth/jwt/refresh/')
+        self.assertEqual(reverse('jwt-verify'), '/auth/jwt/verify/')
         self.assertEqual(reverse('jwt-logout'), '/auth/jwt/logout/')
         self.assertEqual(reverse('user-me'), '/auth/users/me/')
         self.assertEqual(reverse('user-set-password'), '/auth/users/set_password/')
@@ -389,3 +392,262 @@ class ExistingAuthRouteTests(APITestCase):
         )
         self.assertEqual(reverse('user-reset-password'), '/auth/users/reset_password/')
         self.assertEqual(reverse('user-list'), '/auth/users/')
+
+
+class UserRegistrationTests(APITestCase):
+    def setUp(self):
+        self.register_url = reverse('user-list')
+        self.password = 'StrongPassword123!'
+
+    def register(self, username, email=None):
+        data = {
+            'username': username,
+            'password': self.password,
+        }
+
+        if email is not None:
+            data['email'] = email
+
+        return self.client.post(
+            self.register_url,
+            data,
+            format='json',
+        )
+
+    def test_registration_requires_email(self):
+        response = self.register(username='user_without_email')
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('email', response.data)
+        self.assertFalse(
+            User.objects.filter(username='user_without_email').exists()
+        )
+
+    def test_registration_rejects_blank_email(self):
+        response = self.register(
+            username='user_blank_email',
+            email='',
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('email', response.data)
+
+    def test_registration_rejects_duplicate_email(self):
+        User.objects.create_user(
+            username='existing_user',
+            email='habib@example.com',
+            password=self.password,
+        )
+
+        response = self.register(
+            username='new_user',
+            email='habib@example.com',
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('email', response.data)
+
+    def test_registration_rejects_email_with_different_letter_case(self):
+        User.objects.create_user(
+            username='existing_user',
+            email='Habib@example.com',
+            password=self.password,
+        )
+
+        response = self.register(
+            username='new_user',
+            email='habib@EXAMPLE.com',
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('email', response.data)
+
+    def test_registration_normalizes_email_to_lowercase(self):
+        response = self.register(
+            username='new_user',
+            email='Habib@Example.COM',
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+
+        user = User.objects.get(username='new_user')
+        self.assertEqual(user.email, 'habib@example.com')
+
+
+class WelcomeEmailFailureTests(APITestCase):
+
+    @patch(
+        'accounts.emails.send_mail',
+        side_effect=Exception('Email service unavailable')
+    )
+    def test_user_creation_succeeds_when_email_fails(self, mock_send_mail):
+
+        with self.captureOnCommitCallbacks(execute=True):
+            user = User.objects.create_user(
+                username='email_failure_user',
+                email='failure@example.com',
+                password='TestPassword123!'
+            )
+
+        self.assertTrue(
+            User.objects.filter(pk=user.pk).exists()
+        )
+
+        self.assertTrue(
+            hasattr(user, 'profile')
+        )
+
+        mock_send_mail.assert_called_once()
+
+
+class UserProfileAPITests(APITestCase):
+
+    def setUp(self):
+        self.password = 'TestPassword123!'
+
+        self.user = User.objects.create_user(
+            username='profile_user',
+            email='profile@example.com',
+            password=self.password,
+        )
+
+        self.other_user = User.objects.create_user(
+            username='other_profile_user',
+            email='other@example.com',
+            password=self.password,
+        )
+
+        self.profile_url = '/auth/users/me/profile/'
+
+    def authenticate(self, user):
+        from rest_framework_simplejwt.tokens import RefreshToken
+
+        refresh = RefreshToken.for_user(user)
+
+        self.client.credentials(
+            HTTP_AUTHORIZATION=f'Bearer {refresh.access_token}'
+        )
+
+    def test_unauthenticated_user_cannot_view_profile(self):
+        response = self.client.get(self.profile_url)
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_401_UNAUTHORIZED,
+        )
+
+    def test_authenticated_user_can_view_own_profile(self):
+        self.authenticate(self.user)
+
+        response = self.client.get(self.profile_url)
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            response.data['job_title'],
+            self.user.profile.job_title,
+        )
+
+    def test_authenticated_user_can_update_own_profile(self):
+        self.authenticate(self.user)
+
+        response = self.client.patch(
+            self.profile_url,
+            {
+                'job_title': 'Python Backend Developer',
+                'bio': 'Learning Django REST Framework',
+            },
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+
+        self.user.profile.refresh_from_db()
+
+        self.assertEqual(
+            self.user.profile.job_title,
+            'Python Backend Developer',
+        )
+
+        self.assertEqual(
+            self.user.profile.bio,
+            'Learning Django REST Framework',
+        )
+
+    def test_unauthenticated_user_cannot_update_profile(self):
+        response = self.client.patch(
+            self.profile_url,
+            {'job_title': 'Developer'},
+            format='json',
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_401_UNAUTHORIZED,
+        )
+
+    def test_profile_update_does_not_change_username_or_email(self):
+        self.authenticate(self.user)
+
+        response = self.client.patch(
+            self.profile_url,
+            {
+                'username': 'hacked_username',
+                'email': 'hacked@example.com',
+            },
+            format='json',
+        )
+
+        self.user.refresh_from_db()
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(self.user.username, 'profile_user')
+        self.assertEqual(self.user.email, 'profile@example.com')
+
+    def test_user_can_upload_png_avatar(self):
+        self.authenticate(self.user)
+
+        image_buffer = BytesIO()
+
+        image = Image.new('RGB', (100, 100), color='blue')
+        image.save(image_buffer, format='PNG')
+        image_buffer.seek(0)
+
+        uploaded_image = SimpleUploadedFile(
+            'avatar.png',
+            image_buffer.getvalue(),
+            content_type='image/png',
+        )
+
+        response = self.client.patch(
+            self.profile_url,
+            {'avatar': uploaded_image},
+            format='multipart',
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+
+        self.user.profile.refresh_from_db()
+
+        self.assertTrue(
+            self.user.profile.avatar.name.startswith('avatars/avatar')
+        )
+        self.assertTrue(
+            self.user.profile.avatar.name.endswith('.png')
+        )
+
+    def test_user_cannot_upload_pdf_as_avatar(self):
+        self.authenticate(self.user)
+
+        file = SimpleUploadedFile(
+            'document.pdf',
+            b'%PDF-1.4 test content',
+            content_type='application/pdf',
+        )
+
+        response = self.client.patch(
+            self.profile_url,
+            {'avatar': file},
+            format='multipart',
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)

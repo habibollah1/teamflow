@@ -5,6 +5,12 @@ from django.shortcuts import get_object_or_404
 from rest_framework.response import Response
 from rest_framework import status
 from django.http import FileResponse
+from drf_spectacular.utils import (
+    extend_schema,
+    extend_schema_view,
+    OpenApiResponse,
+    OpenApiTypes,
+)
 
 from projects.models import Project
 from tasks.models import Task
@@ -14,6 +20,70 @@ from .models import Attachment
 from .permissions import AttachmentPermissions
 
 
+@extend_schema_view(
+    list=extend_schema(
+        summary='List attachments',
+        description=(
+            'Returns attachments belonging to the specified workspace, '
+            'project or task. Only workspace members can access them.'
+        ),
+        responses={
+            200: AttachmentSerializer(many=True),
+        },
+        tags=['Attachments'],
+    ),
+    retrieve=extend_schema(
+        summary='Retrieve attachment details',
+        description=(
+            'Returns metadata for a specific attachment. '
+            'Only workspace members can access it.'
+        ),
+        responses={
+            200: AttachmentSerializer,
+            404: OpenApiResponse(
+                description='Attachment not found.'
+            ),
+        },
+        tags=['Attachments'],
+    ),
+    create=extend_schema(
+        summary='Upload an attachment',
+        description=(
+            'Uploads a file to a workspace, project or task. '
+            'Only workspace members can upload files. '
+            'Maximum file size is 20 MB. '
+            'Allowed extensions: jpg, jpeg, png, webp, mp4, webm, '
+            'pdf, docx, xlsx and txt.'
+        ),
+        request=AttachmentUploadSerializer,
+        responses={
+            201: AttachmentSerializer,
+            400: OpenApiResponse(
+                description=(
+                    'Invalid file, unsupported extension, '
+                    'file exceeds 20 MB or filename exceeds 255 characters.'
+                )
+            ),
+        },
+        tags=['Attachments'],
+    ),
+    destroy=extend_schema(
+        summary='Delete an attachment',
+        description=(
+            'Workspace owners and admins can delete any attachment. '
+            'Other workspace members can only delete attachments '
+            'they uploaded themselves.'
+        ),
+        request=None,
+        responses={
+            204: None,
+            404: OpenApiResponse(
+                description='Attachment not found.'
+            ),
+        },
+        tags=['Attachments'],
+    ),
+)
 class AttachmentViewSet(ModelViewSet):
     parser_classes = [
     MultiPartParser,
@@ -69,6 +139,9 @@ class AttachmentViewSet(ModelViewSet):
             return self.get_workspace_by_id()
 
     def get_queryset(self):
+        if getattr(self, 'swagger_fake_view', False):
+            return Attachment.objects.none()
+
         if 'task_id' in self.kwargs:
             return Attachment.objects.filter(
                 task=self.get_task(),
@@ -127,6 +200,24 @@ class AttachmentViewSet(ModelViewSet):
             status=status.HTTP_201_CREATED,
         )
 
+    @extend_schema(
+        summary='Download an attachment',
+        description=(
+            'Downloads the original file. '
+            'Only workspace members can download attachments.'
+        ),
+        request=None,
+        responses={
+            200: OpenApiResponse(
+                response=OpenApiTypes.BINARY,
+                description='File content.',
+            ),
+            404: OpenApiResponse(
+                description='Attachment not found.'
+            ),
+        },
+        tags=['Attachments'],
+    )
     def download(self, request, *args, **kwargs):
         attachment = self.get_object()
 

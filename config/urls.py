@@ -1,11 +1,18 @@
 from django.contrib import admin
 from django.urls import path, include
 from django.conf import settings
+from django.conf.urls.static import static
 
 from drf_spectacular.views import (
     SpectacularAPIView,
     SpectacularSwaggerView,
     SpectacularRedocView,
+)
+
+from accounts.jwt_views import (
+    TeamFlowTokenObtainPairView,
+    TeamFlowTokenRefreshView,
+    TeamFlowTokenVerifyView,
 )
 
 
@@ -14,7 +21,21 @@ urlpatterns = [
 
     # Authentication
     path('auth/', include('accounts.urls')),
-    path('auth/', include('djoser.urls.jwt')),
+    path(
+        'auth/jwt/create/',
+        TeamFlowTokenObtainPairView.as_view(),
+        name='jwt-create',
+    ),
+    path(
+        'auth/jwt/refresh/',
+        TeamFlowTokenRefreshView.as_view(),
+        name='jwt-refresh',
+    ),
+    path(
+        'auth/jwt/verify/',
+        TeamFlowTokenVerifyView.as_view(),
+        name='jwt-verify',
+    ),
 
     # API
     path('api/workspaces/', include('workspaces.urls')),
@@ -37,6 +58,11 @@ urlpatterns = [
     ),
 ]
 
+if settings.DEBUG:
+    urlpatterns += static(
+        settings.MEDIA_URL,
+        document_root=settings.MEDIA_ROOT,
+    )
 
 if settings.DEBUG:
     from debug_toolbar.toolbar import debug_toolbar_urls

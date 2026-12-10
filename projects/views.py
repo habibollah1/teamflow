@@ -3,6 +3,7 @@ from rest_framework import generics
 from rest_framework.exceptions import ValidationError
 from rest_framework.permissions import IsAuthenticated
 from django.shortcuts import get_object_or_404
+from drf_spectacular.utils import extend_schema, OpenApiResponse
 
 from .permissions import CanManageWorkspaceProjects
 from workspaces.models import Workspace
@@ -23,12 +24,23 @@ def raise_if_duplicate_project_key(exc):
     }) from exc
 
 
+@extend_schema(
+    summary='List workspace projects',
+    description=(
+        'Returns all projects belonging to a workspace. '
+        'Only workspace members can access this endpoint.'
+    ),
+    tags=['Projects'],
+)
 class WorkspaceProjectListView(generics.ListAPIView):
 
     serializer_class = ProjectListSerializer
     permission_classes = [IsAuthenticated]
 
     def get_queryset(self):
+        if getattr(self, 'swagger_fake_view', False):
+            return Project.objects.none()
+
         workspace = get_object_or_404(
             Workspace.objects.filter(
                 memberships__user=self.request.user
@@ -39,6 +51,40 @@ class WorkspaceProjectListView(generics.ListAPIView):
         return Project.objects.filter(workspace=workspace)
 
 
+@extend_schema(
+    methods=['GET'],
+    summary='Retrieve project',
+    description='Returns project details. Only workspace members can access it.',
+    responses={200: ProjectListSerializer},
+    tags=['Projects'],
+)
+@extend_schema(
+    methods=['PATCH'],
+    summary='Update project',
+    description=(
+        'Updates project information. '
+        'Only workspace owners and admins can perform this operation. '
+        'Project keys are normalized to uppercase and must be unique '
+        'within the workspace.'
+    ),
+    request=ProjectUpdateSerializer,
+    responses={
+        200: ProjectListSerializer,
+        400: OpenApiResponse(description='Invalid project data or duplicate project key.'),
+        403: OpenApiResponse(description='Only workspace owners and admins can update projects.'),
+    },
+    tags=['Projects'],
+)
+@extend_schema(
+    methods=['DELETE'],
+    summary='Delete project',
+    description='Deletes a project. Only workspace owners and admins can perform this operation.',
+    responses={
+        204: None,
+        403: OpenApiResponse(description='Only workspace owners and admins can delete projects.'),
+    },
+    tags=['Projects'],
+)
 class WorkspaceProjectDetailView(generics.RetrieveUpdateDestroyAPIView):
     http_method_names = [
     'get',
@@ -78,6 +124,22 @@ class WorkspaceProjectDetailView(generics.RetrieveUpdateDestroyAPIView):
             raise_if_duplicate_project_key(exc)
 
 
+@extend_schema(
+    summary='Create project',
+    description=(
+        'Creates a project inside the specified workspace. '
+        'Only workspace owners and admins can create projects. '
+        'The project key is automatically normalized to uppercase '
+        'and must be unique within the workspace.'
+    ),
+    request=ProjectCreateSerializer,
+    responses={
+        201: ProjectCreateSerializer,
+        400: OpenApiResponse(description='Invalid project data or duplicate project key.'),
+        403: OpenApiResponse(description='Only workspace owners and admins can create projects.'),
+    },
+    tags=['Projects'],
+)
 class WorkspaceProjectCreateView(generics.CreateAPIView):
     serializer_class = ProjectCreateSerializer
     permission_classes = [
